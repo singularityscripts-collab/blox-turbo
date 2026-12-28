@@ -1,0 +1,157 @@
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Threading;
+using BloxCode.Core;
+using BloxCode.UI;
+
+namespace BloxCode;
+
+/// <summary>
+/// Starts an app of the kit. Arguments: -install (what Blox Code passes to the file it downloaded), -uninstall [-quiet],
+/// -upgrade (the updater's), -noupdate, and whatever the app itself takes (<see cref="AppPages.Handle"/>).
+/// </summary>
+public partial class App : Application
+{
+    public static readonly HttpClient Http = CreateHttpClient();
+    private static Mutex? _only;
+    private bool _reporting;
+
+    protected override async void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+        DispatcherUnhandledException += OnUnhandledException;
+        AppDomain.CurrentDomain.UnhandledException += (_, args) => Logger.Error("App", args.ExceptionObject as Exception ?? new Exception(args.ExceptionObject?.ToString()));
+        TaskScheduler.UnobservedTaskException += (_, args) =>
+        {
+            Logger.Error("App::Task", args.Exception);
+            args.SetObserved();
+        };
+        try
+        {
+            foreach (string folder in new[] { Paths.Base, Paths.Config, Paths.StateDir, Paths.Logs })
+                Directory.CreateDirectory(folder);
+            Logger.Initialize();
+            Logger.Info("App", $"{AppInfo.Name} {Updater.Current} - {string.Join(' ', e.Args)}");
+            await StartAsync(e.Args);
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("App::OnStartup", ex);
+            MessageDialog.Show(null, L.F($"{AppInfo.Name} couldn't start"), $"{ex.Message}\n\nLog: {Logger.FilePath}");
+            Shutdown(1);
+        }
+    }
+
+    private async Task StartAsync(string[] args)
+    {
+        bool Has(string name) => args.Contains(name, StringComparer.OrdinalIgnoreCase);
+        var rest = args.Where(a => !a.Equals("-upgrade", StringComparison.OrdinalIgnoreCase) && !a.Equals("-install", StringComparison.OrdinalIgnoreCase)).ToArray();
+
+        Store.Load();
+        L.Use(Store.Settings.Language);
+        ThemeManager.Apply(Store.Settings.Theme);
+        ThemeManager.FollowSystemTheme();
+        Updater.AfterUpgrade = Installer.RefreshAfterUpgrade;
+        AppPages.Prepare();
+
+        if (Has("-upgrade"))
+        {
+            if (!Updater.ApplyUpgrade(rest))
+            {
+                MessageDialog.Show(null, L.T("Update didn't finish"), L.T("The version you had goes on working. It tries again next time."));
+                Updater.RunInstalled(rest);
+            }
+            Shutdown();
+            return;
+        }
+        if (Has("-uninstall"))
+        {
+            if (Has("-quiet") || MessageDialog.Ask(null, L.F($"Uninstall {AppInfo.Name}?"), AppPages.UninstallWarning, L.T("Uninstall"), L.T("Cancel"), danger: true))
+                Installer.Uninstall();
+            Shutdown();
+            return;
+        }
+        if (Has("-install"))
+        {
+            Installer.Install(desktopShortcut: false);
+            // The installed copy carries on, so this one can be deleted.
+            if (Updater.RunInstalled(rest))
+            {
+                Shutdown();
+                return;
+            }
+        }
+
+        Updater.CleanupUpdatesFolder();
+        Updater.NoteInstalledVersion();
+
+        _only = new Mutex(true, $"{AppInfo.Id}-{Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(Paths.Config.ToLowerInvariant())))[..12]}", out bool first);
+        if (!first)
+        {
+            FocusOther();
+            Shutdown();
+            return;
+        }
+
+        if (!Has("-noupdate") && Store.Settings.AutoUpdate && Paths.IsRunningInstalled && Updater.IsConfigured)
+        {
+            try
+            {
+                if (await Updater.CheckAsync(Http, TimeSpan.FromSeconds(4), CancellationToken.None) is { } update
+                    && await UpdateWindow.RunAsync(null, update, rest))
+                {
+                    Shutdown();
+                    return;
+                }
+            }
+            catch (Exception ex) { Logger.Warn("App::Update", ex.Message); }   // No internet: it opens all the same.
+        }
+
+        if (!AppPages.Handle(args))
+        {
+            Shutdown();
+            return;
+        }
+        ShutdownMode = ShutdownMode.OnMainWindowClose;
+        var window = new MainWindow();
+        MainWindow = window;
+        window.Show();
+    }
+
+    private static void FocusOther()
+    {
+        using var me = System.Diagnostics.Process.GetCurrentProcess();
+        foreach (var other in System.Diagnostics.Process.GetProcessesByName(me.ProcessName))
+            using (other)
+                if (other.Id != me.Id && other.MainWindowHandle != IntPtr.Zero)
+                {
+                    ShowWindow(other.MainWindowHandle, 9);   // SW_RESTORE
+                    SetForegroundWindow(other.MainWindowHandle);
+                    return;
+                }
+    }
+
+    private static HttpClient CreateHttpClient()
+    {
+        var http = new HttpClient(new SocketsHttpHandler { AutomaticDecompression = System.Net.DecompressionMethods.All, ConnectTimeout = TimeSpan.FromSeconds(10) }) { Timeout = TimeSpan.FromMinutes(10) };
+        http.DefaultRequestHeaders.UserAgent.ParseAdd($"{AppInfo.Id}/{Updater.Current}");
+        return http;
+    }
+
+    private void OnUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
+    {
+        Logger.Error("App::OnUnhandledException", e.Exception);
+        e.Handled = true;
+        if (_reporting)
+            return;   // The message itself failed.
+        _reporting = true;
+        try { MessageDialog.Show(null, L.T("Something went wrong"), $"{e.Exception.Message}\n\nLog: {Logger.FilePath}"); }
+        catch (Exception ex) { Logger.Error("App::OnUnhandledException", ex); }
+        finally { _reporting = false; }
+        if (!Windows.OfType<Window>().Any(w => w.IsVisible))
+            Shutdown(1);
+    }
+
+    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr window, int how);
+}

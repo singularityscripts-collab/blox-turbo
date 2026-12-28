@@ -1,0 +1,75 @@
+<UserControl x:Class="BloxCode.UI.Pages.SettingsPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="clr-namespace:BloxCode.UI">
+    <UserControl.Resources>
+        <!-- A style to pick: its picture over its name -->
+        <Style x:Key="StyleChoice" TargetType="RadioButton" BasedOn="{StaticResource Segment}">
+            <Setter Property="Width" Value="232" />
+            <Setter Property="Height" Value="150" />
+            <Setter Property="GroupName" Value="Style" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Grid>
+                            <ui:StyleBox x:Name="Ring" Background="{DynamicResource Brush.AccentLine}" Visibility="Hidden" />
+                            <ui:StyleBox x:Name="Box" Margin="3" Background="{DynamicResource Brush.SurfaceAlt}">
+                                <StackPanel VerticalAlignment="Center">
+                                    <ContentPresenter HorizontalAlignment="Center" />
+                                    <TextBlock Text="{TemplateBinding AutomationProperties.Name}" HorizontalAlignment="Center" Margin="0,10,0,0" />
+                                </StackPanel>
+                            </ui:StyleBox>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Box" Property="Background" Value="{DynamicResource Brush.Hover}" />
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Ring" Property="Visibility" Value="Visible" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
+
+    <ScrollViewer Style="{StaticResource Page.Scroll}">
+        <ui:PagePanel Margin="{StaticResource Page.End}">
+            <ui:PageBand Title="Settings" Description="Look, language and updates." />
+
+            <ui:Section Title="Look">
+                <ui:RowsPanel>
+                    <ui:Flow ui:RowsPanel.Wide="True" Gap="12">
+                        <RadioButton x:Name="StyleManual" Style="{StaticResource StyleChoice}" AutomationProperties.Name="Assembly manual" Checked="OnStyle" />
+                        <RadioButton x:Name="StyleFase" Style="{StaticResource StyleChoice}" AutomationProperties.Name="Bit's level" Checked="OnStyle" />
+                    </ui:Flow>
+                    <ui:SettingRow ui:RowsPanel.Wide="True" Title="Theme" Description="System follows Windows' app mode.">
+                        <ui:SettingRow.Actions><ui:Flow x:Name="Themes" /></ui:SettingRow.Actions>
+                    </ui:SettingRow>
+                    <ui:SettingRow ui:RowsPanel.Wide="True" Title="Language">
+                        <ui:SettingRow.Actions><ui:Flow x:Name="Languages" /></ui:SettingRow.Actions>
+                    </ui:SettingRow>
+                    <ui:SettingRow Title="Animations" Description="Bit and the pages move.">
+                        <ui:SettingRow.Actions><CheckBox x:Name="Animations" Style="{StaticResource Toggle}" Checked="OnToggle" Unchecked="OnToggle" /></ui:SettingRow.Actions>
+                    </ui:SettingRow>
+                </ui:RowsPanel>
+            </ui:Section>
+
+            <ui:Section x:Name="AboutSection" Title="This app">
+                <ui:RowsPanel>
+                    <ui:SettingRow x:Name="UpdateRow" ui:RowsPanel.Wide="True" Title="Update by itself" Description="When it opens, it asks GitHub for a newer version.">
+                        <ui:SettingRow.Actions><CheckBox x:Name="AutoUpdate" Style="{StaticResource Toggle}" Checked="OnToggle" Unchecked="OnToggle" /></ui:SettingRow.Actions>
+                    </ui:SettingRow>
+                    <ui:Flow ui:RowsPanel.Wide="True" Gap="10">
+                        <Button x:Name="InstallButton" Style="{StaticResource Button.Primary}" Content="Install on this PC" Click="OnInstall" />
+                        <Button x:Name="CheckButton" Style="{StaticResource Button.Secondary}" Content="Look for updates" Click="OnCheck" />
+                        <Button Style="{StaticResource Button.Ghost}" Content="Open the app's folder" Click="OnFolder" />
+                        <Button x:Name="SourceButton" Style="{StaticResource Button.Ghost}" Content="Source code" Click="OnSource" />
+                        <Button x:Name="UninstallButton" Style="{StaticResource Button.Ghost}" Content="Uninstall" Click="OnUninstall" />
+                    </ui:Flow>
+                </ui:RowsPanel>
+            </ui:Section>
+        </ui:PagePanel>
+    </ScrollViewer>
+</UserControl>

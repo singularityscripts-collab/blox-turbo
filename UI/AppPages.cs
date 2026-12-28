@@ -1,0 +1,51 @@
+using BloxCode.Core;
+using BloxCode.UI.Pages;
+
+namespace BloxCode.UI;
+
+/// <summary>What the kit asks of Blox Turbo.</summary>
+public static class AppPages
+{
+    public static IReadOnlyList<AppPage> All { get; } = new AppPage[]
+    {
+        new("Home", L.K("Start"), w => new HomePage(w)),
+        new("Clean", L.K("Clean"), w => new CleanPage(w)),
+        new("Programs", L.K("Programs"), w => new ProgramsPage(w)),
+        new("Windows", "Windows", w => new WindowsPage(w)),
+        new("Space", L.K("Space"), w => new SpacePage(w)),
+        new("Health", L.K("Health"), w => new HealthPage(w)),
+        new("Settings", L.K("Settings"), w => new SettingsPage(w), Small: true),
+    };
+
+    public static void Prepare()
+    {
+        Turbo.Load();
+        Installer.BeforeUninstall = UndoEverything;
+    }
+
+    public static bool Handle(string[] args)
+    {
+        PlayMode.Stop(reopen: false);   // Left on by a crash or a power cut.
+        bool leaving = false;
+        System.Windows.Application.Current.SessionEnding += (_, _) => leaving = true;
+        System.Windows.Application.Current.Exit += (_, _) => PlayMode.Stop(reopen: !leaving);
+        return true;
+    }
+
+    public static void UndoEverything()
+    {
+        PlayMode.Stop();
+        Tweak.UndoAll();
+        Startup.UndoAll();
+    }
+
+    public static string UninstallWarning => L.T("What it changed in Windows goes back to how it was, and the app and its settings are removed.");
+
+    public static string Status() => PlayMode.IsOn ? L.T("Play mode is on.")
+        : Turbo.Data.Originals.Count switch
+        {
+            0 => L.T("Nothing changed in Windows."),
+            1 => L.T("1 change in Windows, which can be undone."),
+            var n => L.F($"{n} changes in Windows, which can be undone."),
+        };
+}

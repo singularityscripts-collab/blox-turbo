@@ -1,0 +1,19 @@
+<UserControl x:Class="BloxCode.UI.Pages.ProgramsPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="clr-namespace:BloxCode.UI">
+    <ScrollViewer x:Name="Scroller" Style="{StaticResource Page.Scroll}">
+        <ui:PagePanel Margin="{StaticResource Page.End}">
+            <ui:PageBand Title="Programs" Description="What opens by itself and what is using the PC now." />
+            <ui:Section Title="Open with Windows" Description="Switched off, a program still works when you open it. Nothing is uninstalled.">
+                <StackPanel x:Name="StartupList" Margin="0,8,0,0" />
+            </ui:Section>
+            <ui:Section x:Name="NowSection" Title="Using the PC now" Description="Looking…">
+                <ui:Section.Actions>
+                    <Button x:Name="RefreshButton" Style="{StaticResource Button.Secondary}" Content="Look again" Click="OnRefresh" />
+                </ui:Section.Actions>
+                <StackPanel x:Name="NowList" Margin="0,8,0,0" />
+            </ui:Section>
+        </ui:PagePanel>
+    </ScrollViewer>
+</UserControl>

@@ -1,0 +1,19 @@
+<UserControl x:Class="BloxCode.UI.Pages.WindowsPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="clr-namespace:BloxCode.UI">
+    <ScrollViewer x:Name="Scroller" Style="{StaticResource Page.Scroll}">
+        <ui:PagePanel Margin="{StaticResource Page.End}">
+            <ui:PageBand Title="Windows" Description="Lighter settings. Each one can be undone." />
+            <ui:Section Title="Lighter Windows">
+                <ui:RowsPanel x:Name="Rows" />
+            </ui:Section>
+            <ui:Section x:Name="UndoSection" Title="Undo everything" Description="Puts back every setting and program that opens with Windows as it was before Blox Turbo.">
+                <ui:Section.Actions>
+                    <Button x:Name="UndoButton" Style="{StaticResource Button.Secondary}" Content="Undo everything" Click="OnUndo" />
+                </ui:Section.Actions>
+            </ui:Section>
+            <ui:Section Title="What it never touches" Description="The antivirus, Windows' updates and the registry's insides. Programs that promise miracles there usually break something." />
+        </ui:PagePanel>
+    </ScrollViewer>
+</UserControl>

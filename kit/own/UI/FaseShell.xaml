@@ -1,0 +1,111 @@
+<ui:ShellFrame x:Class="BloxCode.UI.FaseShell"
+               xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+               xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+               xmlns:ui="clr-namespace:BloxCode.UI" SizeChanged="OnSizeChanged">
+    <!-- The level: a strip of sky with the menu and the page's title, grass, and the page underground -->
+    <ui:ShellFrame.Resources>
+        <Style x:Key="Tab" TargetType="RadioButton">
+            <Setter Property="GroupName" Value="Nav" />
+            <Setter Property="Height" Value="36" />
+            <Setter Property="Padding" Value="11,0" />
+            <Setter Property="FontFamily" Value="{StaticResource Font.Label}" />
+            <Setter Property="FontSize" Value="22" />
+            <Setter Property="FontWeight" Value="Normal" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource Brush.OnFrame}" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource Focus.RingOnFrame}" />
+            <Setter Property="WindowChrome.IsHitTestVisibleInChrome" Value="True" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <ui:StyleBox Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter VerticalAlignment="Center" />
+                        </ui:StyleBox>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource Scene.Cloud}" />
+                </Trigger>
+                <Trigger Property="IsChecked" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource Brush.NavSelected}" />
+                    <Setter Property="Foreground" Value="{DynamicResource Brush.OnNav}" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+        <!-- The app's own pages, folded into one button while the window has no room for their tabs -->
+        <Style x:Key="MoreButton" TargetType="Button" BasedOn="{StaticResource Button.Base}">
+            <Setter Property="MinHeight" Value="36" />
+            <Setter Property="Padding" Value="14,0" />
+            <Setter Property="Foreground" Value="{DynamicResource Brush.OnFrame}" />
+            <Setter Property="ui:Look.Hover" Value="{DynamicResource Scene.Cloud}" />
+            <Setter Property="ui:Look.Pressed" Value="{DynamicResource Scene.Cloud}" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource Focus.RingOnFrame}" />
+            <Setter Property="WindowChrome.IsHitTestVisibleInChrome" Value="True" />
+        </Style>
+        <Style x:Key="MoreButton.Open" TargetType="Button" BasedOn="{StaticResource MoreButton}">
+            <Setter Property="Background" Value="{DynamicResource Brush.NavSelected}" />
+            <Setter Property="Foreground" Value="{DynamicResource Brush.OnNav}" />
+            <Setter Property="ui:Look.Hover" Value="{DynamicResource Brush.NavSelected}" />
+            <Setter Property="ui:Look.Pressed" Value="{DynamicResource Brush.NavSelected}" />
+        </Style>
+        <Style x:Key="GroundButton" TargetType="Button" BasedOn="{StaticResource Button.Ghost}">
+            <Setter Property="MinHeight" Value="32" />
+            <Setter Property="Padding" Value="8,0" />
+            <Setter Property="Margin" Value="8,0,0,0" />
+            <Setter Property="FontSize" Value="13.5" />
+        </Style>
+    </ui:ShellFrame.Resources>
+
+    <Grid Background="{DynamicResource Brush.Bg}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition x:Name="GrassRow" Height="8" />
+            <RowDefinition Height="*" />
+            <RowDefinition x:Name="FootRow" Height="40" />
+        </Grid.RowDefinitions>
+        <Grid Background="{DynamicResource Scene.Sky1}">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="52" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <ui:SceneView x:Name="Sky" Grid.RowSpan="2" Kind="Band" Visibility="Collapsed" />
+            <DockPanel LastChildFill="False">
+                <TextBlock x:Name="Brand" FontFamily="{StaticResource Font.Display}" FontSize="28" FontWeight="Normal" VerticalAlignment="Center"
+                           Margin="40,0,28,0" Foreground="{DynamicResource Brush.OnFrame}" />
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Top">
+                    <Button Style="{StaticResource Button.Caption}" Content="&#xE921;" Click="OnMinimize" ToolTip="Minimize" AutomationProperties.Name="Minimize" />
+                    <Button x:Name="MaximizeButton" Style="{StaticResource Button.Caption}" Content="&#xE922;" Click="OnMaximize" ToolTip="Maximize" AutomationProperties.Name="Maximize" />
+                    <Button Style="{StaticResource Button.CaptionClose}" Content="&#xE8BB;" Click="OnClose" ToolTip="Close" AutomationProperties.Name="Close" />
+                </StackPanel>
+                <Button x:Name="More" DockPanel.Dock="Right" AutomationProperties.Name="{Binding Text, ElementName=MoreText}" Style="{StaticResource MoreButton}" VerticalAlignment="Center" Margin="0,0,12,0" Click="OnMore">
+                    <StackPanel Orientation="Horizontal">
+                        <Path Data="M0,2 H12 V4 H0 Z M0,8 H12 V10 H0 Z M7,0 H11 V6 H7 Z M1,6 H5 V12 H1 Z" Fill="{Binding Foreground, ElementName=More}" Width="12" Height="12"
+                              VerticalAlignment="Center" Margin="0,0,8,0" RenderOptions.EdgeMode="Aliased" />
+                        <TextBlock x:Name="MoreText" Text="Setup" />
+                    </StackPanel>
+                </Button>
+                <StackPanel x:Name="Nav" Orientation="Horizontal" VerticalAlignment="Center" AutomationProperties.Name="Pages">
+                </StackPanel>
+            </DockPanel>
+            <DockPanel x:Name="Band" Grid.Row="1" Height="92" Margin="40,0,160,0" Visibility="Collapsed">
+                <ui:BitMascot x:Name="BandMascot" DockPanel.Dock="Right" Unit="5" VerticalAlignment="Bottom"
+                              Body="{DynamicResource Brush.Mascot}" Eye="{DynamicResource Brush.MascotEye}" />
+                <TextBlock x:Name="BandTitle" Style="{StaticResource Text.Display}" Foreground="{DynamicResource Brush.OnFrame}" VerticalAlignment="Center" />
+                <TextBlock x:Name="BandIntro" Margin="24,0" MaxWidth="300" HorizontalAlignment="Left" VerticalAlignment="Center" TextWrapping="Wrap" FontSize="15" LineHeight="20"
+                           FontWeight="Medium" Foreground="{DynamicResource Brush.OnFrame}" />
+            </DockPanel>
+        </Grid>
+        <Rectangle Grid.Row="1" Fill="{DynamicResource Scene.Grass1}" />
+        <ContentControl x:Name="Host" Grid.Row="2" Focusable="False" />
+        <!-- Hangs over whatever scrolls under it -->
+        <ui:SceneView x:Name="Tufts" Grid.Row="2" Kind="Tufts" Height="8" VerticalAlignment="Top" />
+        <!-- Whatever layer the page is at, this one is further down -->
+        <Rectangle x:Name="FootSoil" Grid.Row="3" Fill="{DynamicResource Brush.Sidebar}" />
+        <DockPanel x:Name="Foot" Grid.Row="3" Margin="40,0,32,0">
+            <TextBlock x:Name="Status" FontSize="13.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+        </DockPanel>
+    </Grid>
+</ui:ShellFrame>
