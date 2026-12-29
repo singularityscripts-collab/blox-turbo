@@ -27,7 +27,7 @@ public partial class WindowsPage : UserControl
                 {
                     bool done = tweak.Set(on);
                     if (!done)
-                        MessageDialog.Show(_window, L.T("Windows didn't allow it"), L.T("Something on this PC, like a school's or a company's rules, keeps this setting."));
+                        AppPages.Refused(_window);
                     Refresh();
                     return done;
                 }),

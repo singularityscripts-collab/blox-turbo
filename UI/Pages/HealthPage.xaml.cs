@@ -18,22 +18,35 @@ public partial class HealthPage : UserControl
             Show(_last);
         Loaded += async (_, _) =>
         {
-            if (_last is not null && DateTime.UtcNow - _askedAt < TimeSpan.FromMinutes(2))
-                return;
-            _gone = new();
-            try
-            {
-                Show(_last = await Health.ReadAsync(_gone.Token));
-                _askedAt = DateTime.UtcNow;
-            }
-            catch (OperationCanceledException) { }
-            catch (Exception ex)
-            {
-                Logger.Error("HealthPage", ex);
-                Main.Description = L.T("Windows didn't answer. Try again.");
-            }
+            if (_last is null || DateTime.UtcNow - _askedAt >= TimeSpan.FromMinutes(2))
+                await AskAsync();
         };
         Unloaded += (_, _) => _gone.Cancel();
+    }
+
+    private async Task AskAsync()
+    {
+        _gone = new();
+        try
+        {
+            Show(_last = await Health.ReadAsync(_gone.Token));
+            _askedAt = DateTime.UtcNow;
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            Logger.Error("HealthPage", ex);
+            Main.Description = L.T("Windows didn't answer. Try again.");
+            var again = Ui.Button(L.T("Look again"), "Button.Secondary", async () =>
+            {
+                Main.Description = L.T("Asking Windows…");
+                Rows.Children.Clear();
+                await AskAsync();
+            });
+            again.HorizontalAlignment = HorizontalAlignment.Left;
+            Rows.Children.Clear();
+            Rows.Children.Add(again);
+        }
     }
 
     private void Show(HealthReport report)
@@ -68,11 +81,17 @@ public partial class HealthPage : UserControl
     private void Add(string title, string text, string value, bool warn)
     {
         var amount = new TextBlock { Text = value, VerticalAlignment = VerticalAlignment.Center }.Styled("Text.H2");
-        if (warn)
-            amount.SetResourceReference(TextBlock.ForegroundProperty, "Brush.Warning");
         var line = Ui.Line(title, text, amount);
+        // What needs doing is read before the size of the part.
         foreach (var words in ((StackPanel)line.Children[1]).Children.OfType<TextBlock>().Skip(1))
+        {
             (words.TextTrimming, words.TextWrapping) = (TextTrimming.None, TextWrapping.Wrap);
+            if (warn)
+            {
+                words.FontWeight = Ui.Strong;
+                words.SetResourceReference(TextBlock.ForegroundProperty, "Brush.Warning");
+            }
+        }
         Rows.Children.Add(line);
     }
 }

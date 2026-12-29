@@ -40,7 +40,7 @@ public partial class ProgramsPage : UserControl
                 {
                     bool done = Startup.Set(item, on);
                     if (!done)
-                        MessageDialog.Show(_window, L.T("Windows didn't allow it"), L.T("Something on this PC, like a school's or a company's rules, keeps this setting."));
+                        AppPages.Refused(_window);
                     _window.RefreshStatus();
                     return done;
                 })));

@@ -381,6 +381,7 @@ await Check("W8", "uma recusa no meio não faz esquecer como era", async () =>
     byte[] off = (byte[])state.GetValue("Chat8")!;
     using (File.Open(file, FileMode.Open, FileAccess.Read, FileShare.Read))
         Expect(!Startup.Set(item, true) && !power.Set(true) && !power.IsChanged && ((byte[])state.GetValue("Chat8")!).SequenceEqual(off), "changed without writing down");
+    Expect(!Turbo.Saved, "it would blame Windows");
     Startup.UndoAll();
     Expect(state.GetValue("Chat8") is null && Turbo.Data.Originals.Count == 0, "how it was before the first change was lost");
     await Task.CompletedTask;
@@ -416,6 +417,113 @@ await Check("T1", "arquivo de estado preso por outro programa: nada muda, e o qu
     Expect(power.IsChanged && Turbo.Save(), "forgot");
     Tweak.UndoAll();
     Same(pc.Active, FakePc.Balanced, "plan");
+    await Task.CompletedTask;
+});
+await Check("T3", "arquivo de estado perdido ou estragado: a cópia ainda sabe como o Windows era", async () =>
+{
+    string file = Path.Combine(Paths.StateDir, "Turbo.json");
+    foreach (string? text in new[] { null, "", "\0\0\0\0", "{\"Originals\":{" })
+    {
+        var pc = Pc();
+        Expect(Tweak.All.First(t => t.Key == "power").Set(true), "refused");
+        if (text is null) File.Delete(file); else File.WriteAllText(file, text);
+        Turbo.Load();
+        Tweak.UndoAll();
+        Same(pc.Active, FakePc.Balanced, $"plan after \"{text ?? "nothing"}\"");
+        // The same for what the play mode changed.
+        await PlayMode.StartAsync(Array.Empty<OpenProgram>());
+        if (text is null) File.Delete(file); else File.WriteAllText(file, text);
+        Turbo.Load();
+        PlayMode.Stop(reopen: false);
+        Same(pc.Active, FakePc.Balanced, $"plan after playing and \"{text ?? "nothing"}\"");
+    }
+    // Held the whole time, as when the app is being removed: it still undoes, and writes nothing over it.
+    var held = Pc();
+    Tweak.All.First(t => t.Key == "power").Set(true);
+    PlayMode.SetRole(@"C:\x\a.exe", PlayRole.Close);
+    using (File.Open(file, FileMode.Open, FileAccess.Read, FileShare.None))
+    {
+        typeof(Turbo).GetProperty("Data")!.SetValue(null, new TurboData());   // As in an app that has just opened.
+        Turbo.Load();
+        Tweak.UndoAll();
+        Same(held.Active, FakePc.Balanced, "plan while held");
+        Expect(!Turbo.Save(), "it said it was written");
+    }
+    Turbo.Load();
+    Expect(Turbo.Save(), "still held");
+    Tweak.UndoAll();
+    Expect(held.Active == FakePc.Balanced && Turbo.Data.Originals.Count == 0, "undone again");
+});
+await Check("W10", "o Windows não respondeu qual é a energia: desfazer espera, em vez de esquecer", async () =>
+{
+    var pc = Pc();
+    var plans = pc.Plans;
+    void Silent(bool on) => (pc.Plans, pc.Active) = on ? (new(), pc.Active) : (plans, pc.Active);
+    var power = Tweak.All.First(t => t.Key == "power");
+    power.Set(true);
+    Silent(true);
+    Tweak.UndoAll();
+    Silent(false);
+    Expect(power.IsChanged, "the setting was forgotten");
+    Tweak.UndoAll();
+    Expect(pc.Active == FakePc.Balanced && !power.IsChanged, "the setting didn't go back");
+    await PlayMode.StartAsync(Array.Empty<OpenProgram>());
+    Silent(true);
+    PlayMode.Stop();
+    Power.Settle();
+    Silent(false);
+    Turbo.Load();
+    Power.Settle();
+    Expect(pc.Active == FakePc.Balanced && Turbo.Data.PowerLater is null, "the play mode's was forgotten");
+});
+await Check("W11", "um plano rápido que apareceu depois não prende o modo de energia no máximo", async () =>
+{
+    Guid best = new("ded574b5-45a0-4f42-8737-46345c09c238"), saving = new("961cc777-2547-4f9d-8174-7d86181b8a7a");
+    var power = Tweak.All.First(t => t.Key == "power");
+    (FakePc, FakeModes) Laptop()
+    {
+        var pc = Pc();
+        pc.Plans.RemoveAll(p => p.IsHighPerformance);
+        pc.Mode = Guid.Empty;
+        var modes = new FakeModes(pc) { Battery = saving };
+        Turbo.Modes = modes;
+        return (pc, modes);
+    }
+    var (pc, modes) = Laptop();
+    power.Set(true);
+    pc.Plans.Add(new(FakePc.Fast, true, false));
+    Tweak.UndoAll();
+    Expect(modes.Plug == Guid.Empty && modes.Battery == saving && !power.IsChanged, "undone");
+    (pc, modes) = Laptop();
+    await PlayMode.StartAsync(Array.Empty<OpenProgram>());
+    pc.Plans.Add(new(FakePc.Fast, true, false));
+    PlayMode.Stop();
+    Expect(modes.Plug == Guid.Empty && modes.Battery == saving, "after playing");
+    // Turned on again with the new plan: both go back.
+    (pc, modes) = Laptop();
+    power.Set(true);
+    pc.Plans.Add(new(FakePc.Fast, true, false));
+    Expect(!power.IsOn && power.Set(true) && pc.Active == FakePc.Fast, "on again");
+    Tweak.UndoAll();
+    Expect(pc.Active == FakePc.Balanced && modes.Plug == Guid.Empty && modes.Battery == saving && !power.IsChanged, "both");
+});
+await Check("T4", "arquivo escrito por uma versão mais nova: o que ela inventou não faz perder o resto", async () =>
+{
+    var pc = Pc();
+    string file = Path.Combine(Paths.StateDir, "Turbo.json");
+    Tweak.All.First(t => t.Key == "power").Set(true);
+    PlayMode.SetRole(@"C:\x\a.exe", PlayRole.Close);
+    PlayMode.SetRole(@"C:\x\b.exe", PlayRole.Leave);
+    foreach (string f in new[] { file, file + ".bak" })
+        File.WriteAllText(f, File.ReadAllText(f).Replace("\"Leave\"", "\"Mute\"").Replace("\"Reopen\"", "\"NewOne\": {\"a\": [1]}, \"Reopen\""));
+    Turbo.Load();
+    Same(PlayMode.RoleOf(@"C:\x\a.exe"), PlayRole.Close, "the choice it knows");
+    Same(PlayMode.RoleOf(@"C:\x\b.exe"), PlayRole.StepBack, "the one it doesn't");
+    Tweak.UndoAll();
+    Same(pc.Active, FakePc.Balanced, "plan");
+    // The same for the look and the language.
+    File.WriteAllText(Path.Combine(sandbox, "look.json"), "{\"Style\":\"Another\",\"Theme\":2,\"Language\":\"Portuguese\"}");
+    Expect(Store.TryRead<Settings>(Path.Combine(sandbox, "look.json")) is ({ Style: AppStyle.Manual, Theme: AppTheme.Dark, Language: AppLanguage.Portuguese }, Reading.Fine), "settings");
     await Task.CompletedTask;
 });
 await Check("T2", "salvar enquanto outra parte muda não derruba", async () =>

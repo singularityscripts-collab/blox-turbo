@@ -55,42 +55,42 @@ public sealed class TurboData
 public static class Turbo
 {
     private static string File => Path.Combine(Paths.StateDir, "Turbo.json");
+    /// <summary>The same again: how Windows was before is nowhere else.</summary>
+    private static string Copy => File + ".bak";
     public static TurboData Data { get; private set; } = new();
     /// <summary>Held while the data changes or is written: the play mode looks after itself away from the window.</summary>
     public static readonly object Gate = new();
     private static bool _unread;
 
+    /// <summary>The last change is on the disk. When it isn't, nothing in Windows was changed either.</summary>
+    public static bool Saved { get; private set; } = true;
+
     public static void Load()
     {
         lock (Gate)
         {
-            // An antivirus or a backup may hold the file for a moment. Taken as empty, the next change would write over how Windows was.
-            _unread = !Readable(File);
+            var (data, how) = Store.TryRead<TurboData>(File);
+            // An antivirus or a backup may hold the file. Taken as empty, the next change would write over how Windows was.
+            _unread = how == Reading.Held;
             if (_unread)
-            {
                 Logger.Warn("Turbo::Load", "Turbo.json can't be read now: nothing will be changed");
-                return;
+            if (how != Reading.Fine && Store.TryRead<TurboData>(Copy, keepDamaged: false) is (var copy, Reading.Fine))
+            {
+                // Undoing from an old one does no harm: it only touches what still is as the app left it.
+                Logger.Warn("Turbo::Load", $"Turbo.json is {how}: its copy is used");
+                data = copy;
             }
-            Read();
+            else if (_unread)
+                return;
+            Data = data;
+            Tidy();
+            if (how == Reading.Fine && !System.IO.File.Exists(Copy))   // Written by a version that didn't keep one.
+                Store.Write(Copy, Data);
         }
     }
 
-    private static bool Readable(string file)
+    private static void Tidy()
     {
-        for (int attempt = 0; attempt < 20; attempt++, Thread.Sleep(100))
-            try
-            {
-                using var open = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                return true;
-            }
-            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return true; }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-        return false;
-    }
-
-    private static void Read()
-    {
-        Data = Store.Read<TurboData>(File);
         // Edited by hand or half filled: no nulls past here.
         Data.Originals = (Data.Originals ?? new()).Where(o => o.Value is not null).ToDictionary(o => o.Key, o => o.Value);
         var roles = new Dictionary<string, PlayRole>(StringComparer.OrdinalIgnoreCase);
@@ -113,7 +113,12 @@ public static class Turbo
     public static bool Save()
     {
         lock (Gate)
-            return !_unread && Store.Write(File, Data);
+        {
+            Saved = !_unread && Store.Write(File, Data);
+            if (Saved)
+                Store.Write(Copy, Data);
+            return Saved;
+        }
     }
 
     /// <summary>What reads and changes Windows. In a test folder it only reads.</summary>

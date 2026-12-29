@@ -38,6 +38,12 @@ public abstract class Tweak(string key, string title, string description)
     /// <summary>What undoing gives when the setting is <paramref name="now"/>: how it was, unless someone changed it since.</summary>
     protected virtual string? Back(Original original, string? now) => now == original.Ours ? original.Before : now;
 
+    /// <summary>The setting now, to undo what was written down.</summary>
+    protected virtual string? Seen(Original original) => Read();
+
+    /// <summary>Nothing read means that Windows didn't answer, not that nothing was chosen.</summary>
+    protected virtual bool AlwaysThere => false;
+
     /// <summary>For a setting of which Windows shows only a part at a time: the rest, from what was written down.</summary>
     protected virtual string? Whole(string? seen, string? written) => seen;
 
@@ -49,6 +55,14 @@ public abstract class Tweak(string key, string title, string description)
         Power.Settle();
         string? now = Read();
         var known = Turbo.Data.Originals.GetValueOrDefault(key);
+        if (known is not null && Seen(known) != now)
+        {
+            // It is kept somewhere else now: what was changed there goes back first.
+            Undo();
+            if (IsChanged)
+                return false;
+            (now, known) = (Read(), null);
+        }
         string? was = known is null ? now : Back(known, now);
         // Back to how it was: exactly that, which may be "never chosen".
         string? value = (was ?? Default) == OnValue == on ? was : on ? OnValue : OffValue;
@@ -92,8 +106,8 @@ public abstract class Tweak(string key, string title, string description)
         {
             if (!Turbo.Data.Originals.TryGetValue(key, out var original))
                 return;
-            string? now = Read(), back = Back(original, now);
-            if (back != now && !Write(back))
+            string? now = Seen(original), back = Back(original, now);
+            if (now is null && AlwaysThere || back != now && !Write(back))
                 return;   // Tried again another time.
             Later(original, now);
             Turbo.Data.Originals.Remove(key);
@@ -191,6 +205,7 @@ public sealed class AnimationTweak(string key, string title, string description)
 {
     protected override string OnValue => "0/0";
     protected override string OffValue => "1/1";
+    protected override bool AlwaysThere => true;
     private static string? _pretend;   // In a test folder the screen is the real PC's.
 
     protected override string? Read()
@@ -229,15 +244,19 @@ public sealed class AnimationTweak(string key, string title, string description)
 public sealed class PowerTweak(string key, string title, string description) : Tweak(key, title, description)
 {
     // While the play mode has the power, this setting is the one that comes back after it.
-    private static PlayUndo? Playing => Turbo.Data.Playing is { PowerBefore: not null, PowerOurs: not null } play && Power.Now() is { } now && Power.Back(play.PowerBefore, play.PowerOurs, now) != now ? play : null;
+    private static PlayUndo? Playing(string? now) => Turbo.Data.Playing is { PowerBefore: not null, PowerOurs: not null } play && now is not null && Power.Back(play.PowerBefore, play.PowerOurs, now) != now ? play : null;
 
-    protected override string? Read() => Playing is { } play ? Power.Back(play.PowerBefore!, play.PowerOurs!, Power.Now()!) : Power.Now();
+    private static string? Chosen(string? now) => Playing(now) is { } play ? Power.Back(play.PowerBefore!, play.PowerOurs!, now!) : now;
+
+    protected override string? Read() => Chosen(Power.Now());
+    protected override string? Seen(Original original) => Chosen(original.Ours is { } ours ? Power.Now(ours) : Power.Now());
+    protected override bool AlwaysThere => true;
 
     protected override bool Write(string? value)
     {
         if (value is null)
             return false;
-        if (Playing is not { } play)
+        if (Playing(Power.Now(value)) is not { } play)
             return Power.Set(value);
         play.PowerBefore = value;
         return Turbo.Save();
@@ -293,8 +312,12 @@ public static class Power
 
     private static bool ByPlan => Turbo.Pc.PowerPlans().Any(p => p.IsHighPerformance);
 
-    public static string? Now() => ByPlan ? Turbo.Pc.ActivePowerPlan() is { } plan ? $"plan:{plan}" : null
-        : Each();
+    public static string? Now() => ByPlan ? Plan() : Each();
+
+    /// <summary>The same kind of thing as <paramref name="like"/>, to undo it: a plan may appear or go away after a mode was changed.</summary>
+    public static string? Now(string like) => like.StartsWith("plan:") ? Plan() : Parts(like) is not null ? Each() : Now();
+
+    private static string? Plan() => Turbo.Pc.ActivePowerPlan() is { } plan ? $"plan:{plan}" : null;
 
     /// <summary>The balanced plan's mode, of the plug and of the battery.</summary>
     private static string? Each() => Turbo.Pc.PowerMode() is not { } mode ? null
@@ -349,8 +372,13 @@ public static class Power
 
     public static void GiveBack(string? before, string? ours)
     {
-        if (before is null || ours is null || Now() is not { } now)
+        if (before is null || ours is null)
             return;
+        if (Now(ours) is not { } now)
+        {
+            Owe(new Original { Before = before, Ours = ours });   // Windows didn't answer: another time.
+            return;
+        }
         string back = Back(before, ours, now);   // If it is something else, someone chose it meanwhile.
         Owe(back == now || Set(back) ? Unseen(before, ours, now) : new Original { Before = before, Ours = ours });
     }
@@ -361,7 +389,7 @@ public static class Power
     /// </summary>
     public static (string? Before, string? Ours) Upgrade(string? before, string? ours)
     {
-        if (before?.StartsWith("mode:") != true || ours?.StartsWith("mode:") != true || before == ours || Now() is not { } now || Parts(now) is not { } here)
+        if (before?.StartsWith("mode:") != true || ours?.StartsWith("mode:") != true || before == ours || Each() is not { } now || Parts(now) is not { } here)
             return (before, ours);
         bool found = here.Contains(ours[5..]);
         return (Sides(here, (h, _) => h == ours[5..] || (h == "?" && !found) ? before[5..] : h), Sides(here, (h, _) => h == "?" && !found ? ours[5..] : h));

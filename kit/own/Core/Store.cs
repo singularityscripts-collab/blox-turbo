@@ -34,10 +34,37 @@ public sealed class State
 /// <summary>How reading a file went. Held: it is there, but Windows didn't let it be read, so nothing may be written over it.</summary>
 public enum Reading { Fine, Missing, Damaged, Held }
 
+/// <summary>
+/// Every choice kept as text. One this version doesn't know, from a newer one or written by hand, reads as the first there is:
+/// it must not cost the person everything else in the file.
+/// </summary>
+public sealed class KnownEnums : JsonConverterFactory
+{
+    public override bool CanConvert(Type type) => type.IsEnum;
+    public override JsonConverter CreateConverter(Type type, JsonSerializerOptions options) => (JsonConverter)Activator.CreateInstance(typeof(Known<>).MakeGenericType(type))!;
+
+    private sealed class Known<T> : JsonConverter<T> where T : struct, Enum
+    {
+        public override T Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
+        {
+            string? text = reader.TokenType switch
+            {
+                JsonTokenType.String => reader.GetString(),
+                JsonTokenType.Number when reader.TryGetInt32(out int number) => number.ToString(),
+                _ => null,
+            };
+            reader.Skip();
+            return Enum.TryParse(text, ignoreCase: true, out T value) && Enum.IsDefined(value) ? value : default;
+        }
+
+        public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options) => writer.WriteStringValue(value.ToString());
+    }
+}
+
 /// <summary>The settings and the state on disk. Only one window of each app is open at a time, so there is nobody to share them with.</summary>
 public static class Store
 {
-    private static readonly JsonSerializerOptions Options = new() { WriteIndented = true, Converters = { new JsonStringEnumConverter() } };
+    private static readonly JsonSerializerOptions Options = new() { WriteIndented = true, Converters = { new KnownEnums() } };
     private static readonly object Sync = new();
 
     public static Settings Settings { get; private set; } = new();
@@ -65,7 +92,8 @@ public static class Store
         Settings = theirs;
     }
 
-    public static bool SaveSettings() => Write(Paths.SettingsFile, Settings);
+    /// <summary>Never over a file that is there and couldn't be read: the person's other choices are in it.</summary>
+    public static bool SaveSettings() => !SettingsHeld && Write(Paths.SettingsFile, Settings);
     public static bool SaveState() => Write(Paths.StateFile, State);
 
     /// <summary>A file of the app; a missing or damaged one is the same as an empty one, and a damaged one is kept aside.</summary>

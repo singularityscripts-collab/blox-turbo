@@ -43,7 +43,8 @@ public partial class SpacePage : UserControl
             return;
         Drives.Children.Clear();
         foreach (var (root, free, size) in drives)
-            Drives.Children.Add(Ui.Button(L.F($"{root.TrimEnd('\\')} {Ui.Size(free)} free of {Ui.Size(size)}"), "Button.Secondary", async () => await LookAsync(root, size - free)));
+            Drives.Children.Add(Ui.Line(L.F($"Drive {root.TrimEnd('\\')}"), L.F($"{Ui.Size(free)} free of {Ui.Size(size)}"), Share(size - free, size),
+                Ui.Button(_space?.Root.Path == root ? L.T("Look again") : L.T("Look inside"), _space is null ? "Button.Primary" : "Button.Secondary", async () => await LookAsync(root, size - free), L.F($"Look inside drive {root.TrimEnd('\\')}"))));
     }
 
     private async Task LookAsync(string root, long used)
@@ -52,7 +53,9 @@ public partial class SpacePage : UserControl
             return;
         var search = _search = new CancellationTokenSource();
         Drives.Children.Clear();
-        Drives.Children.Add(Ui.Button(L.T("Stop"), "Button.Secondary", search.Cancel));
+        var stop = Ui.Button(L.T("Stop"), "Button.Secondary", search.Cancel);
+        stop.HorizontalAlignment = HorizontalAlignment.Left;
+        Drives.Children.Add(stop);
         (Bar.Value, Bar.Visibility) = (0, Visibility.Visible);
         FolderSection.Visibility = FileSection.Visibility = Visibility.Collapsed;
         try
@@ -100,11 +103,14 @@ public partial class SpacePage : UserControl
         FolderSection.Description = $"{folder.Path}  ·  {Ui.Size(folder.Size)}";
         UpButton.Visibility = folder.Parent is null ? Visibility.Collapsed : Visibility.Visible;
         FolderList.Children.Clear();
+        bool deep = folder.Folders.Take(20).Any(f => f.Folders.Count > 0);
         foreach (var child in folder.Folders.Take(20))
         {
             var pieces = new List<UIElement> { Share(child.Size, folder.Size), new TextBlock { Text = Ui.Size(child.Size), Width = 70, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center }.Styled("Text.H2") };
-            if (child.Folders.Count > 0)
-                pieces.Add(Ui.Button(L.T("Look inside"), "Button.Secondary", () => { Show(child); Scroller.ScrollToTop(); UpButton.Focus(); }, L.F($"Look inside {child.Name}")));
+            // Kept in its place where there is nothing inside, so that the bars stand one under the other.
+            var look = Ui.Button(L.T("Look inside"), "Button.Secondary", () => { Show(child); Scroller.ScrollToTop(); UpButton.Focus(); }, L.F($"Look inside {child.Name}"));
+            look.Visibility = child.Folders.Count > 0 ? Visibility.Visible : deep ? Visibility.Hidden : Visibility.Collapsed;
+            pieces.Add(look);
             pieces.Add(Ui.Button(L.T("Open"), "Button.Ghost", () => Open(child.Path), L.F($"Open {child.Name}")));
             FolderList.Children.Add(Ui.Line(child.Name, Space.Explain(child.Path) is { } what ? L.T(what) : null, pieces.ToArray()));
         }

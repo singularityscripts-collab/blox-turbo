@@ -5,9 +5,9 @@
     <ScrollViewer x:Name="Scroller" Style="{StaticResource Page.Scroll}">
         <ui:PagePanel Margin="{StaticResource Page.End}">
             <ui:PageBand Title="Space" Description="What takes up the disk. It only shows: deleting is up to you." />
-            <ui:Section x:Name="Main" Title="Look inside a drive" Description="It takes from some seconds to a few minutes.">
-                <StackPanel Margin="0,10,0,0">
-                    <ui:Flow x:Name="Drives" Gap="10" />
+            <ui:Section x:Name="Main" Title="Look inside a drive" Description="Shows the biggest folders and files on it. It takes from some seconds to a few minutes.">
+                <StackPanel Margin="0,8,0,0">
+                    <StackPanel x:Name="Drives" />
                     <ProgressBar x:Name="Bar" Style="{StaticResource Progress}" Height="10" IsIndeterminate="False" Margin="0,14,0,0" Visibility="Collapsed" AutomationProperties.Name="Looking" />
                 </StackPanel>
             </ui:Section>

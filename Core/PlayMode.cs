@@ -93,7 +93,7 @@ public static class PlayMode
     private static void FollowPlug(PlayUndo undo)
     {
         bool battery = Turbo.Pc.OnBattery;
-        if (battery && undo.PowerOurs is { } ours && !Power.OnlyPlugged(ours) && Power.Now() == ours)
+        if (battery && undo.PowerOurs is { } ours && !Power.OnlyPlugged(ours) && Power.Now(ours) == ours)
         {
             PowerBack(undo);
             undo.PowerWaits = true;

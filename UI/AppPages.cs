@@ -56,6 +56,15 @@ public static class AppPages
     /// <summary>"Everything is back", unless something still waits for the plug.</summary>
     public static string Back(string text) => Power.Waits ? text + " " + Rest : text;
 
+    /// <summary>A switch that went back by itself: whose fault it was.</summary>
+    public static void Refused(MainWindow window)
+    {
+        if (Turbo.Saved)
+            MessageDialog.Show(window, L.T("Windows didn't allow it"), L.T("Something on this PC, like a school's or a company's rules, keeps this setting."));
+        else
+            MessageDialog.Show(window, L.T("Nothing was changed"), L.T("The app couldn't write down how it was before, to undo it later. Check if the disk is full and try again."));
+    }
+
     public static string UninstallWarning => L.T("What it changed in Windows goes back to how it was, and the app and its settings are removed.");
 
     public static string Status() => PlayMode.IsOn ? L.T("Play mode is on.")

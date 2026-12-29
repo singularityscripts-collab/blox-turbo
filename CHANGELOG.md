@@ -1,5 +1,21 @@
 # Log de atualizações do Blox Turbo
 
+## 1.1.0 — Desfazer mais seguro e telas mais claras
+
+### Consertado
+
+- **Desfazer tudo** funciona mesmo se o arquivo que guarda como o Windows era se perder: agora existe uma segunda cópia.
+- **Energia:** não fica mais no máximo depois de jogar ou de desfazer, quando o Windows demora a responder.
+- **Disco cheio:** o aviso diz o motivo certo, em vez de culpar regras da escola ou da empresa.
+- **Saúde:** se o Windows não responder, tem um botão para tentar de novo.
+
+### Interface
+
+- **Espaço:** cada disco tem uma barra e o botão "Ver dentro", e os tamanhos das pastas ficam na mesma coluna.
+- **Saúde:** o aviso de que um disco pode falhar agora chama a atenção.
+- **Vou jogar:** o "Pronto" fica em um quadro, com um certo.
+- **Limpar:** a lista de arquivos tem a mesma faixa e o mesmo X das outras janelas.
+
 ## 1.0.2 — Varredura de bugs
 
 ### Consertado

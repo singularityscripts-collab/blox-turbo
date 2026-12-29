@@ -125,7 +125,8 @@ public partial class HomePage : UserControl
         PlayButton.Content = on ? L.T("I'm done playing") : L.T("Get the PC ready");
         PlayButton.IsEnabled = on || _programs is not null;   // Nothing is touched before the person can see it on the list.
         PlayText.Text = News?.Invoke() ?? "";
-        PlayText.Visibility = PlayText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        PlayBox.Visibility = PlayText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        PlayTick.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
         ProgramList.IsEnabled = !on;
         _window.RefreshStatus();
     }
@@ -144,7 +145,7 @@ public partial class HomePage : UserControl
                 return;
             }
             PlayText.Text = L.T("Getting it ready…");
-            PlayText.Visibility = Visibility.Visible;
+            PlayBox.Visibility = Visibility.Visible;
             // Only the ones on the list: nothing is touched that the person didn't see.
             var seen = (_programs ?? new()).Select(p => p.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var did = await Task.Run(async () => await PlayMode.StartAsync((await Programs.OpenAsync(TimeSpan.FromMilliseconds(100))).Where(p => p.HasWindow && seen.Contains(p.Path)).ToList()));
