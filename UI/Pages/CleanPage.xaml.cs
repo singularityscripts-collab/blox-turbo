@@ -10,6 +10,7 @@ public partial class CleanPage : UserControl
 
     private readonly MainWindow _window;
     private CancellationTokenSource _gone = new();
+    private static Task<string>? _cleaning;   // It goes on when another page is opened, and says how it went to the one that is open then.
     private readonly List<Row> _rows = new();
     private readonly Dictionary<string, bool> _choices = new();   // What the person ticked or unticked, kept when it looks again.
 
@@ -34,6 +35,14 @@ public partial class CleanPage : UserControl
         Main.Description = news ?? L.T("Looking…");
         try
         {
+            if (_cleaning is { } cleaning)
+            {
+                Main.Description = L.T("Cleaning…");
+                news = await cleaning;
+                gone.ThrowIfCancellationRequested();   // The next page tells it.
+                _cleaning = null;
+                Main.Description = news;
+            }
             var found = await Task.Run(() => Cleaner.Groups().Select(g => (Group: g, Files: Cleaner.Find(g, DateTime.UtcNow, gone), Busy: Cleaner.Busy(g), Open: Cleaner.Open(g))).ToList(), gone);
             var bin = await Task.Run(Cleaner.RecycleBin);
             _rows.Clear();
@@ -109,8 +118,13 @@ public partial class CleanPage : UserControl
         long bytes = chosen.Sum(r => r.Files.Sum(f => f.Size));
         if (!MessageDialog.Ask(_window, L.F($"Delete {Ui.Size(bytes)}?"), L.F($"{string.Join(", ", chosen.Select(r => L.T(r.Group.Title)))}.") + "\n\n" + L.T("These files don't go to the Recycle Bin and can't be brought back."), L.T("Delete"), L.T("Cancel"), danger: true))
             return;
-        CleanButton.IsEnabled = LookButton.IsEnabled = BinButton.IsEnabled = Groups.IsEnabled = false;
-        Main.Description = L.T("Cleaning…");
+        _cleaning = CleanAsync(chosen);
+        await LookAsync(null);
+    }
+
+    /// <returns>How it went.</returns>
+    private async Task<string> CleanAsync(List<Row> chosen)
+    {
         try
         {
             int total = chosen.Sum(r => r.Files.Count), before = 0;
@@ -127,12 +141,12 @@ public partial class CleanPage : UserControl
             lock (Turbo.Gate)
                 (Turbo.Data.CleanedAt, Turbo.Data.CleanedBytes) = (DateTime.Now, freed);
             Turbo.Save();
-            await LookAsync((freed == 0 ? L.T("Nothing could go this time.") : L.F($"{Ui.Size(freed)} free again.")) + (busy == 0 ? "" : " " + (busy == 1 ? L.T("1 file was in use and stayed.") : L.F($"{busy} files were in use and stayed."))));
+            return (freed == 0 ? L.T("Nothing could go this time.") : L.F($"{Ui.Size(freed)} free again.")) + (busy == 0 ? "" : " " + (busy == 1 ? L.T("1 file was in use and stayed.") : L.F($"{busy} files were in use and stayed.")));
         }
         catch (Exception ex)
         {
             Logger.Error("CleanPage::Clean", ex);
-            await LookAsync(ex.Message);
+            return ex.Message;
         }
     }
 

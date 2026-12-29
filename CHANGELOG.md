@@ -1,5 +1,20 @@
 # Log de atualizações do Blox Turbo
 
+## 1.0.2 — Varredura de bugs
+
+### Consertado
+
+- **Desfazer devolve tudo,** mesmo quando o Windows recusa uma parte. Em notebook com Windows 10, a energia da tomada
+  também volta ao normal.
+- **Espaço:** os tamanhos agora estão certos (a pasta do Windows aparecia maior do que é), e a pasta do OneDrive aparece.
+- **Trocar de aba** não perde mais o resultado da limpeza, do FPS e do Vou jogar.
+- **Diagnóstico:** não reclama mais de disco grande com bastante espaço livre.
+- **Programas que abrem com o Windows:** se o Windows não deixar mudar, o Blox Turbo explica.
+
+### Mais rápido
+
+- A página Saúde abre em cerca de meio segundo, e a limpeza e o diagnóstico respondem bem antes.
+
 ## 1.0.1 — Revisão geral
 
 ### Consertado

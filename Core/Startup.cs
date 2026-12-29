@@ -86,8 +86,8 @@ public static class Startup
             using var key = Turbo.User.CreateSubKey(item.Approval);
             string? now = key.GetValue(item.Value) is byte[] bytes ? Convert.ToHexString(bytes) : null;
             var originals = Turbo.Data.Originals;
-            if (!originals.TryGetValue(item.Key, out var original) || original.Ours != now)
-                original = new Original { Before = now };
+            var known = originals.GetValueOrDefault(item.Key);
+            var original = new Original { Before = known is not null && known.Ours == now ? known.Before : now };
             // 12 bytes: the state, then when it was switched off.
             var state = new byte[12];
             state[0] = on ? (byte)2 : (byte)3;
@@ -96,15 +96,31 @@ public static class Startup
             bool back = on == (original.Before is not { Length: > 0 } before || (Convert.FromHexString(before)[0] & 1) == 0);
             original.Ours = back ? original.Before : Convert.ToHexString(state);
             originals[item.Key] = original;
-            if (!Turbo.Save())
-                return false;
-            Put(key, item.Value, original.Ours);
-            if (back)
+            bool done = Turbo.Save() && TryPut(key, item.Value, original.Ours);
+            if (!done || back)
             {
-                originals.Remove(item.Key);
+                // Refused: what was written down before still counts.
+                if (done || known is null)
+                    originals.Remove(item.Key);
+                else
+                    originals[item.Key] = known;
                 Turbo.Save();
             }
-            Logger.Info("Startup::Set", $"{item.Value}: {(on ? "on" : "off")}");
+            Logger.Info("Startup::Set", $"{item.Value}: {(on ? "on" : "off")}{(done ? "" : " refused")}");
+            return done;
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException or IOException)
+        {
+            Logger.Warn("Startup::Set", ex.Message);
+            return false;
+        }
+    }
+
+    private static bool TryPut(RegistryKey key, string name, string? hex)
+    {
+        try
+        {
+            Put(key, name, hex);
             return true;
         }
         catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException or IOException)

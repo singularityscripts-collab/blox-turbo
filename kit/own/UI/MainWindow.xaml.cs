@@ -34,7 +34,11 @@ public partial class MainWindow : Window
         _ready = true;
         Shell.RefreshMascot();
         Shell.SetStatus(AppPages.Status());
-        Closing += (_, _) => Store.SaveSettings();
+        Closing += (_, _) =>
+        {
+            if (!Store.SettingsHeld)   // Those on screen aren't the person's then.
+                Store.SaveSettings();
+        };
     }
 
     public void RefreshStatus() => Shell.SetStatus(AppPages.Status());

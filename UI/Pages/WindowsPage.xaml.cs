@@ -46,6 +46,6 @@ public partial class WindowsPage : UserControl
         Tweak.UndoAll();
         Startup.UndoAll();
         Show();
-        UndoSection.Description = Turbo.Data.Originals.Count == 0 ? L.T("Done. Everything is as it was.") : L.T("Windows didn't allow part of it. Try again after restarting.");
+        UndoSection.Description = Turbo.Data.Originals.Count == 0 ? AppPages.Back(L.T("Done. Everything is as it was.")) : L.T("Windows didn't allow part of it. Try again after restarting.");
     }
 }

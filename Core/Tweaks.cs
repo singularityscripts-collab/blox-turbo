@@ -38,25 +38,52 @@ public abstract class Tweak(string key, string title, string description)
     /// <summary>What undoing gives when the setting is <paramref name="now"/>: how it was, unless someone changed it since.</summary>
     protected virtual string? Back(Original original, string? now) => now == original.Ours ? original.Before : now;
 
+    /// <summary>For a setting of which Windows shows only a part at a time: the rest, from what was written down.</summary>
+    protected virtual string? Whole(string? seen, string? written) => seen;
+
+    /// <summary>It was undone while the setting was <paramref name="now"/>: what couldn't be seen then goes back later.</summary>
+    protected virtual void Later(Original original, string? now) { }
+
     private bool Change(bool on)
     {
+        Power.Settle();
         string? now = Read();
-        var originals = Turbo.Data.Originals;
-        var original = new Original { Before = originals.TryGetValue(key, out var known) ? Back(known, now) : now };
+        var known = Turbo.Data.Originals.GetValueOrDefault(key);
+        string? was = known is null ? now : Back(known, now);
         // Back to how it was: exactly that, which may be "never chosen".
-        string? value = (original.Before ?? Default) == OnValue == on ? original.Before : on ? OnValue : OffValue;
-        original.Ours = value;
-        originals[key] = original;
+        string? value = (was ?? Default) == OnValue == on ? was : on ? OnValue : OffValue;
+        var original = new Original { Before = Whole(was, known?.Before), Ours = Whole(value, known?.Ours) };
+        Remember(original);
         if (!Turbo.Save())
-            return false;
-        bool done = Write(value) && IsOn == on;
-        if (!done || value == original.Before)
         {
-            originals.Remove(key);
+            Remember(known);
+            return false;
+        }
+        bool done = Write(value) && IsOn == on;
+        if (!done)
+        {
+            // Half of it may have changed. What was written down before still counts: a refusal is no reason to forget it.
+            if (Read() != now)
+                Write(now);
+            string? left = Read();
+            Remember(left == now ? known : new Original { Before = original.Before, Ours = Whole(left, known?.Ours) });
+            Turbo.Save();
+        }
+        else if (original.Ours == original.Before)
+        {
+            Remember(null);
             Turbo.Save();
         }
         Logger.Info("Tweak", $"{key}: {now ?? "nothing"} -> {value ?? "nothing"}{(done ? "" : " refused")}");
         return done;
+    }
+
+    private void Remember(Original? original)
+    {
+        if (original is null)
+            Turbo.Data.Originals.Remove(key);
+        else
+            Turbo.Data.Originals[key] = original;
     }
 
     public void Undo()
@@ -68,6 +95,7 @@ public abstract class Tweak(string key, string title, string description)
             string? now = Read(), back = Back(original, now);
             if (back != now && !Write(back))
                 return;   // Tried again another time.
+            Later(original, now);
             Turbo.Data.Originals.Remove(key);
             Turbo.Save();
         }
@@ -103,7 +131,31 @@ public sealed class RegistryTweak(string key, string title, string description, 
     protected override string? Read()
     {
         using var folder = Turbo.User.OpenSubKey(path);
-        return folder?.GetValue(name)?.ToString();
+        // Windows keeps a number here. Something else, left by another program, is written down with its kind, to go back as it was.
+        return folder?.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames) switch
+        {
+            null => null,
+            int number => number.ToString(),
+            byte[] bytes => $"{folder.GetValueKind(name)}:{Convert.ToHexString(bytes)}",
+            string[] lines => $"{RegistryValueKind.MultiString}:{string.Join('\0', lines)}",
+            var other => $"{folder.GetValueKind(name)}:{other}",
+        };
+    }
+
+    private static (object Value, RegistryValueKind Kind)? Parse(string value)
+    {
+        if (int.TryParse(value, out int number))
+            return (number, RegistryValueKind.DWord);
+        if (value.Split(':', 2) is not [var kind, var text] || !Enum.TryParse(kind, out RegistryValueKind known))
+            return null;
+        return known switch
+        {
+            RegistryValueKind.String or RegistryValueKind.ExpandString => (text, known),
+            RegistryValueKind.MultiString => (text.Split('\0'), known),
+            RegistryValueKind.QWord when long.TryParse(text, out long big) => (big, known),
+            RegistryValueKind.Binary when text.Length % 2 == 0 && text.All(char.IsAsciiHexDigit) => (Convert.FromHexString(text), known),
+            _ => null,
+        };
     }
 
     protected override bool Write(string? value)
@@ -113,8 +165,8 @@ public sealed class RegistryTweak(string key, string title, string description, 
             using var folder = Turbo.User.CreateSubKey(path);
             if (value is null)
                 folder.DeleteValue(name, throwOnMissingValue: false);
-            else if (int.TryParse(value, out int number))
-                folder.SetValue(name, number, RegistryValueKind.DWord);
+            else if (Parse(value) is { } known)
+                folder.SetValue(name, known.Value, known.Kind);
             else
                 return false;
             // WM_SETTINGCHANGE: whoever shows it, shows it now. Only for what is seen, as every window answers by drawing
@@ -194,6 +246,14 @@ public sealed class PowerTweak(string key, string title, string description) : T
     protected override string? Back(Original original, string? now) =>
         original.Before is { } before && original.Ours is { } ours && now is not null ? Power.Back(before, ours, now) : base.Back(original, now);
 
+    protected override string? Whole(string? seen, string? written) => Power.Whole(seen, written);
+
+    protected override void Later(Original original, string? now)
+    {
+        if (original is { Before: { } before, Ours: { } ours } && now is not null)
+            Power.Owe(Power.Unseen(before, ours, now));
+    }
+
     protected override string OnValue => Power.Best() ?? "none";
     protected override string OffValue => Power.Ordinary() ?? "none";
     public override bool IsAvailable => Power.Now() is not null && Power.Best() is not null;
@@ -223,7 +283,10 @@ public sealed class WindowsPowerModes : IPowerModes
     [DllImport("powrprof.dll", EntryPoint = "PowerSetUserConfiguredDCPowerMode")] private static extern uint SetBattery(ref Guid mode);
 }
 
-/// <summary>How the PC spends power, as one word: "plan:…" or, over the balanced plan, "modes:plug/battery" ("mode:…" where Windows only tells the one in use).</summary>
+/// <summary>
+/// How the PC spends power, as one word: "plan:…" or, over the balanced plan, "modes:plug/battery". Windows 10 keeps both
+/// too, but shows and changes only the one in use: the other is a "?" until the plug goes in or out.
+/// </summary>
 public static class Power
 {
     private static readonly Guid BestMode = new("ded574b5-45a0-4f42-8737-46345c09c238"), Balanced = new("381b4222-f694-41f0-9685-ff5bb260df2e");
@@ -231,9 +294,12 @@ public static class Power
     private static bool ByPlan => Turbo.Pc.PowerPlans().Any(p => p.IsHighPerformance);
 
     public static string? Now() => ByPlan ? Turbo.Pc.ActivePowerPlan() is { } plan ? $"plan:{plan}" : null
-        : Turbo.Pc.PowerMode() is { } mode ? Each() ?? $"mode:{mode}" : null;
+        : Each();
 
-    private static string? Each() => Turbo.Modes is { } modes && modes.Mode(plugged: true) is { } plug && modes.Mode(plugged: false) is { } battery ? $"modes:{plug}/{battery}" : null;
+    /// <summary>The balanced plan's mode, of the plug and of the battery.</summary>
+    private static string? Each() => Turbo.Pc.PowerMode() is not { } mode ? null
+        : Turbo.Modes is { } modes && modes.Mode(plugged: true) is { } plug && modes.Mode(plugged: false) is { } battery ? $"modes:{plug}/{battery}"
+        : Turbo.Pc.OnBattery ? $"modes:?/{mode}" : $"modes:{mode}/?";
 
     private static string[]? Parts(string value) => value.StartsWith("modes:") && value[6..].Split('/') is [_, _] parts ? parts : null;
 
@@ -243,16 +309,69 @@ public static class Power
             ? $"modes:{(here[0] == left[0] ? was[0] : here[0])}/{(here[1] == left[1] ? was[1] : here[1])}"
             : now == ours ? before : now;
 
-    /// <summary>Version 1.0.0 wrote down one mode, without saying whether it was the plug's or the battery's: it is the one that still is as it was left.</summary>
-    public static (string? Before, string? Ours) Upgrade(string? before, string? ours) =>
-        before?.StartsWith("mode:") == true && ours?.StartsWith("mode:") == true && before != ours && Now() is { } now && Parts(now) is { } here
-            ? ($"modes:{(here[0] == ours[5..] ? before[5..] : here[0])}/{(here[1] == ours[5..] ? before[5..] : here[1])}", now) : (before, ours);
+    /// <summary>The two sides together, one from here and one from there.</summary>
+    private static string Sides(string[] parts, Func<string, int, string> side) => $"modes:{side(parts[0], 0)}/{side(parts[1], 1)}";
+
+    /// <summary><paramref name="seen"/>, with the side that can't be seen now as it was written down.</summary>
+    public static string? Whole(string? seen, string? written) =>
+        seen is not null && written is not null && Parts(seen) is { } here && Parts(written) is { } known ? Sides(here, (h, i) => h == "?" ? known[i] : h) : seen;
+
+    /// <summary>The side that was changed and can't be seen now, so it can't go back yet; null when there is none.</summary>
+    public static Original? Unseen(string before, string ours, string now)
+    {
+        if (Parts(before) is not { } was || Parts(ours) is not { } left || Parts(now) is not { } here || !here.Where((h, i) => h == "?" && was[i] != left[i]).Any())
+            return null;
+        return new Original { Before = Sides(here, (h, i) => h == "?" ? was[i] : "?"), Ours = Sides(here, (h, i) => h == "?" ? left[i] : "?") };
+    }
+
+    /// <summary>Part of it goes back only when the plug goes in or out.</summary>
+    public static bool Waits => Turbo.Data.PowerLater?.Before is { } before && Parts(before) is not null;
+
+    /// <summary>Writes down what has to go back later.</summary>
+    public static void Owe(Original? rest)
+    {
+        if (rest is not null)
+            Turbo.Data.PowerLater = new Original { Before = Whole(rest.Before, Turbo.Data.PowerLater?.Before), Ours = Whole(rest.Ours, Turbo.Data.PowerLater?.Ours) };
+    }
+
+    /// <summary>Puts back what couldn't be before: at the start of the app, and when the plug goes in or out.</summary>
+    public static void Settle()
+    {
+        lock (Turbo.Gate)
+        {
+            if (Turbo.Data.PowerLater is not { } rest)
+                return;
+            Turbo.Data.PowerLater = null;
+            GiveBack(rest.Before, rest.Ours);
+            Turbo.Save();
+        }
+    }
+
+    public static void GiveBack(string? before, string? ours)
+    {
+        if (before is null || ours is null || Now() is not { } now)
+            return;
+        string back = Back(before, ours, now);   // If it is something else, someone chose it meanwhile.
+        Owe(back == now || Set(back) ? Unseen(before, ours, now) : new Original { Before = before, Ours = ours });
+    }
+
+    /// <summary>
+    /// Versions before 1.0.2 could write down one mode, without saying whether it was the plug's or the battery's: it is the
+    /// one that still is as it was left, or else the one that can't be seen now.
+    /// </summary>
+    public static (string? Before, string? Ours) Upgrade(string? before, string? ours)
+    {
+        if (before?.StartsWith("mode:") != true || ours?.StartsWith("mode:") != true || before == ours || Now() is not { } now || Parts(now) is not { } here)
+            return (before, ours);
+        bool found = here.Contains(ours[5..]);
+        return (Sides(here, (h, _) => h == ours[5..] || (h == "?" && !found) ? before[5..] : h), Sides(here, (h, _) => h == "?" && !found ? ours[5..] : h));
+    }
 
     /// <summary>For playing: the battery's own mode stays as it is.</summary>
     public static string? ForPlaying(string now) => Parts(now) is { } here ? $"modes:{BestMode}/{here[1]}" : Best();
 
-    /// <summary>It only counts with the plug in, so it can stay on when it is pulled out.</summary>
-    public static bool OnlyPlugged(string value) => Parts(value) is not null;
+    /// <summary>What is changed for playing only counts with the plug in, so it can stay on when it is pulled out. A plan is for both, and Windows 10 can't change the plug's mode without it.</summary>
+    public static bool OnlyPlugged(string value) => Parts(value) is { } parts && parts[0] != "?";
 
     /// <summary>The active one when it is of the fast kind already; else the first of them.</summary>
     public static string? Best()
@@ -260,13 +379,13 @@ public static class Power
         var fast = Turbo.Pc.PowerPlans().Where(p => p.IsHighPerformance).ToList();
         if (fast.Count > 0)
             return $"plan:{(fast.FirstOrDefault(p => p.Id == Turbo.Pc.ActivePowerPlan()) ?? fast[0]).Id}";
-        return Turbo.Pc.PowerMode() is null ? null : Each() is null ? $"mode:{BestMode}" : $"modes:{BestMode}/{BestMode}";
+        return Each() is { } each ? Sides(Parts(each)!, (h, _) => h == "?" ? h : BestMode.ToString()) : null;
     }
 
     public static string? Ordinary()
     {
         if (!ByPlan)
-            return Each() is null ? $"mode:{Guid.Empty}" : $"modes:{Guid.Empty}/{Guid.Empty}";
+            return Each() is { } each ? Sides(Parts(each)!, (h, _) => h == "?" ? h : Guid.Empty.ToString()) : null;
         var others = Turbo.Pc.PowerPlans().Where(p => !p.IsHighPerformance).ToList();
         return (others.FirstOrDefault(p => p.Id == Balanced) ?? others.FirstOrDefault(p => !p.IsPowerSaver) ?? others.FirstOrDefault()) is { } plan ? $"plan:{plan.Id}" : null;
     }
@@ -274,14 +393,21 @@ public static class Power
     public static bool Set(string value)
     {
         if (Parts(value) is { } both)
-        {
-            if (Turbo.Modes is not { } modes || !Guid.TryParse(both[0], out var plug) || !Guid.TryParse(both[1], out var battery))
-                return false;
-            // Only what is different: a refusal over one of them doesn't matter when it is right already.
-            return (modes.Mode(plugged: true) == plug || modes.SetMode(plugged: true, plug)) & (modes.Mode(plugged: false) == battery || modes.SetMode(plugged: false, battery));
-        }
+            return Set(plugged: true, both[0]) & Set(plugged: false, both[1]);
         if (value.Split(':') is not [var kind, var id] || !Guid.TryParse(id, out var guid))
             return false;
-        return kind == "plan" ? Turbo.Pc.SetPowerPlan(guid) : Turbo.Pc.SetPowerMode(guid);
+        return kind == "plan" && Turbo.Pc.SetPowerPlan(guid);
+    }
+
+    /// <summary>Only when it is different: a refusal over one that is right already doesn't matter.</summary>
+    private static bool Set(bool plugged, string side)
+    {
+        if (side == "?")
+            return true;
+        if (!Guid.TryParse(side, out var mode))
+            return false;
+        if (Turbo.Modes is { } modes && modes.Mode(plugged) is { } now)
+            return now == mode || modes.SetMode(plugged, mode);
+        return plugged != Turbo.Pc.OnBattery && (Turbo.Pc.PowerMode() == mode || Turbo.Pc.SetPowerMode(mode));
     }
 }

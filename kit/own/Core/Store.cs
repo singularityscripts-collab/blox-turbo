@@ -31,6 +31,9 @@ public sealed class State
     public string? InstalledVersion { get; set; }
 }
 
+/// <summary>How reading a file went. Held: it is there, but Windows didn't let it be read, so nothing may be written over it.</summary>
+public enum Reading { Fine, Missing, Damaged, Held }
+
 /// <summary>The settings and the state on disk. Only one window of each app is open at a time, so there is nobody to share them with.</summary>
 public static class Store
 {
@@ -39,13 +42,15 @@ public static class Store
 
     public static Settings Settings { get; private set; } = new();
     public static State State { get; private set; } = new();
+    /// <summary>The settings on disk couldn't be read: these are the ones the app comes with.</summary>
+    public static bool SettingsHeld { get; private set; }
 
     public static void Load()
     {
-        bool first = !File.Exists(Paths.SettingsFile);
-        Settings = Read<Settings>(Paths.SettingsFile);
+        (Settings, var how) = TryRead<Settings>(Paths.SettingsFile);
+        SettingsHeld = how == Reading.Held;
         State = Read<State>(Paths.StateFile);
-        if (first)
+        if (how == Reading.Missing)
             TakeLookFromBloxCode(Path.Combine(Path.GetDirectoryName(Paths.Config)!, Paths.IsXdg ? "bloxcode" : "BloxCode", "Settings.json"));
     }
 
@@ -64,25 +69,29 @@ public static class Store
     public static bool SaveState() => Write(Paths.StateFile, State);
 
     /// <summary>A file of the app; a missing or damaged one is the same as an empty one, and a damaged one is kept aside.</summary>
-    public static T Read<T>(string path, bool keepDamaged = true) where T : new()
+    public static T Read<T>(string path, bool keepDamaged = true) where T : new() => TryRead<T>(path, keepDamaged).Value;
+
+    /// <summary>The same, telling an empty one from one that couldn't be read.</summary>
+    public static (T Value, Reading How) TryRead<T>(string path, bool keepDamaged = true) where T : new()
     {
         lock (Sync)
         {
             try
             {
-                return File.Exists(path) ? JsonSerializer.Deserialize<T>(ReadPatiently(path), Options) ?? new T() : new T();
+                return JsonSerializer.Deserialize<T>(ReadPatiently(path), Options) is { } value ? (value, Reading.Fine) : (new T(), Reading.Damaged);
             }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return (new T(), Reading.Missing); }
             catch (JsonException ex)
             {
                 Logger.Warn("Store::Read", $"{Path.GetFileName(path)}: {ex.Message}");
                 if (keepDamaged)
                     try { File.Copy(path, path + ".damaged", overwrite: true); } catch (Exception copy) when (copy is IOException or UnauthorizedAccessException) { }
-                return new T();
+                return (new T(), Reading.Damaged);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 Logger.Warn("Store::Read", ex.Message);
-                return new T();
+                return (new T(), Reading.Held);
             }
         }
     }
@@ -91,8 +100,13 @@ public static class Store
     private static string ReadPatiently(string path)
     {
         for (int tries = 0; ; tries++)
-            try { return File.ReadAllText(path); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && tries < 10) { Thread.Sleep(100); }
+            try
+            {
+                // Even while another program has it open to write: that alone is no reason to go without it.
+                using var text = new StreamReader(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
+                return text.ReadToEnd();
+            }
+            catch (Exception ex) when (ex is IOException and not (FileNotFoundException or DirectoryNotFoundException) or UnauthorizedAccessException && tries < 15) { Thread.Sleep(100); }
     }
 
     /// <summary>Whole or not at all: a power cut never leaves half a file. False when it couldn't be written.</summary>
@@ -109,8 +123,14 @@ public static class Store
                     JsonSerializer.Serialize(file, value, Options);
                     file.Flush(flushToDisk: true);
                 }
-                File.Move(temp, path, overwrite: true);
-                return true;
+                // The one there may be held for a moment too.
+                for (int tries = 0; ; tries++)
+                    try
+                    {
+                        File.Move(temp, path, overwrite: true);
+                        return true;
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && tries < 8) { Thread.Sleep(50); }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {

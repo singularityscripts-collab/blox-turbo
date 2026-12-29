@@ -41,6 +41,8 @@ public sealed class TurboData
 {
     public Dictionary<string, Original> Originals { get; set; } = new();
     public PlayUndo? Playing { get; set; }
+    /// <summary>What Windows wouldn't let go back at the time, as the plug's power mode while on battery.</summary>
+    public Original? PowerLater { get; set; }
     public bool PlayPower { get; set; } = true;
     public bool Reopen { get; set; } = true;
     /// <summary>By the program's file: what to do with it while playing. Those not here step back.</summary>

@@ -123,25 +123,31 @@ public partial class App : Application
         window.Show();
     }
 
+    /// <summary>Brings the copy that is already open to the front, whatever its file is called: a browser may have named this one "(1)".</summary>
     private static void FocusOther()
     {
-        using var me = System.Diagnostics.Process.GetCurrentProcess();
-        // By its title: the biggest window of the process may be another one of the app's.
-        var main = FindWindow(null, AppInfo.Name);
-        foreach (var other in System.Diagnostics.Process.GetProcessesByName(me.ProcessName))
-            using (other)
-            {
-                if (other.Id == me.Id)
-                    continue;
-                _ = GetWindowThreadProcessId(main, out int owner);
-                var window = owner == other.Id ? main : other.MainWindowHandle;
-                if (window == IntPtr.Zero)
-                    continue;
-                if (IsIconic(window))
-                    ShowWindow(window, 9);   // SW_RESTORE; one that fills the screen stays so.
-                SetForegroundWindow(window);
-                return;
-            }
+        // By the title, the front ones first: the app's own questions have it too, and come before the window behind them.
+        for (var window = IntPtr.Zero; (window = FindWindowEx(IntPtr.Zero, window, null, AppInfo.Name)) != IntPtr.Zero; )
+        {
+            _ = GetWindowThreadProcessId(window, out int owner);
+            if (owner == Environment.ProcessId || !IsWindowVisible(window) || !IsThisApp(owner))
+                continue;
+            if (IsIconic(window))
+                ShowWindow(window, 9);   // SW_RESTORE; one that fills the screen stays so.
+            SetForegroundWindow(window);
+            return;
+        }
+    }
+
+    /// <summary>A folder or a page may have the same title.</summary>
+    private static bool IsThisApp(int pid)
+    {
+        try
+        {
+            using var process = System.Diagnostics.Process.GetProcessById(pid);
+            return process.MainModule?.FileVersionInfo.ProductName == AppInfo.Name;
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { return false; }
     }
 
     private static HttpClient CreateHttpClient()
@@ -166,7 +172,8 @@ public partial class App : Application
     }
 
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr window);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindow(string? kind, string title);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string? kind, string title);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")] private static extern int GetWindowThreadProcessId(IntPtr window, out int pid);
     [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr window);
     [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr window, int how);

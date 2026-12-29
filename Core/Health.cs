@@ -1,7 +1,6 @@
-using System.Diagnostics;
 using System.Globalization;
-using System.Text.Json;
-using System.Xml.Linq;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 
 namespace BloxCode.Core;
 
@@ -16,101 +15,95 @@ public sealed record HealthReport(IReadOnlyList<DiskHealth> Disks, BatteryHealth
 /// <summary>What Windows itself knows about the disks, the battery and the temperature. Nothing is changed; what the PC doesn't say stays unknown.</summary>
 public static class Health
 {
-    public static async Task<HealthReport> ReadAsync(CancellationToken ct = default)
+    /// <summary>Windows answers in a second or two; one that is stuck isn't waited for.</summary>
+    public static Task<HealthReport> ReadAsync(CancellationToken ct = default) => Task.Run(Read, ct).WaitAsync(TimeSpan.FromSeconds(40), ct);
+
+    private static HealthReport Read()
     {
-        var hardware = PowerShellAsync("""
-            $d = @(Get-CimInstance -Namespace root/Microsoft/Windows/Storage -ClassName MSFT_PhysicalDisk -ErrorAction SilentlyContinue | Select-Object FriendlyName,MediaType,HealthStatus,Size)
-            $t = @(Get-CimInstance Win32_PerfFormattedData_Counters_ThermalZoneInformation -ErrorAction SilentlyContinue | ForEach-Object { $_.HighPrecisionTemperature })
-            ConvertTo-Json -Compress -Depth 3 @{ disks = $d; heat = $t }
-            """, ct);
-        var battery = BatteryAsync(ct);
-        var (disks, celsius) = ParseHardware(await hardware);
-        return new HealthReport(disks, await battery, celsius);
+        var disks = Ask(@"root\Microsoft\Windows\Storage", "SELECT FriendlyName, MediaType, HealthStatus, Size FROM MSFT_PhysicalDisk", "FriendlyName", "MediaType", "HealthStatus", "Size");
+        // The raw one: the ready-made one takes two looks at every counter, for the same number.
+        var heats = Ask(@"root\cimv2", "SELECT HighPrecisionTemperature FROM Win32_PerfRawData_Counters_ThermalZoneInformation", "HighPrecisionTemperature");
+        return new HealthReport(disks.Select(Disk).ToList(), HasBattery() ? Battery() : null, Heat(heats.Select(h => h[0])));
     }
 
-    public static (List<DiskHealth> Disks, int? Celsius) ParseHardware(string json)
+    /// <summary>What Windows' own management service answers, a row for each thing; nothing when it doesn't.</summary>
+    private static List<string?[]> Ask(string place, string question, params string[] names)
     {
-        var disks = new List<DiskHealth>();
-        int? celsius = null;
+        var rows = new List<string?[]>();
         try
         {
-            using var doc = JsonDocument.Parse(json);
-            foreach (var disk in Many(doc.RootElement, "disks"))
-                disks.Add(new DiskHealth(
-                    disk.GetProperty("FriendlyName").GetString()?.Trim() ?? "?",
-                    Number(disk, "MediaType") switch { 3 => false, 4 => true, _ => null },
-                    Number(disk, "HealthStatus") switch { 0 => true, 1 or 2 => false, _ => null },
-                    Number(disk, "Size") ?? 0));
-            // Tenths of a kelvin. Some PCs answer with a fixed or absurd number: better nothing than that.
-            var heats = Many(doc.RootElement, "heat").Where(h => h.ValueKind == JsonValueKind.Number).Select(h => h.GetDouble() / 10 - 273.15).Where(c => c is > 15 and < 115).ToList();
-            celsius = heats.Count > 0 ? (int)Math.Round(heats.Max()) : null;
+            dynamic locator = Activator.CreateInstance(Type.GetTypeFromProgID("WbemScripting.SWbemLocator", throwOnError: true)!)!;
+            foreach (dynamic row in locator.ConnectServer(".", place).ExecQuery(question))
+            {
+                var values = new string?[names.Length];
+                for (int i = 0; i < names.Length; i++)
+                    values[i] = Convert.ToString((object?)row.Properties_.Item(names[i]).Value, CultureInfo.InvariantCulture);
+                rows.Add(values);
+            }
         }
-        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or FormatException) { Logger.Warn("Health::Parse", ex.Message); }
-        return (disks, celsius);
-
-        static IEnumerable<JsonElement> Many(JsonElement root, string name) =>
-            root.TryGetProperty(name, out var value) ? value.ValueKind == JsonValueKind.Array ? value.EnumerateArray().ToList() : value.ValueKind == JsonValueKind.Null ? Array.Empty<JsonElement>() : new[] { value } : Array.Empty<JsonElement>();
-        static long? Number(JsonElement item, string name) => item.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number ? value.GetInt64() : null;
+        catch (Exception ex) when (ex is COMException or UnauthorizedAccessException or TypeLoadException or Microsoft.CSharp.RuntimeBinder.RuntimeBinderException) { Logger.Warn("Health::Ask", $"{place}: {ex.Message}"); }
+        return rows;
     }
 
-    private static async Task<BatteryHealth?> BatteryAsync(CancellationToken ct)
+    /// <summary>Name, kind, health and size, as the service writes them.</summary>
+    public static DiskHealth Disk(string?[] row) => new(
+        row[0]?.Trim() is { Length: > 0 } name ? name : "?",
+        row[1] switch { "3" => false, "4" => true, _ => null },
+        row[2] switch { "0" => true, "1" or "2" => false, _ => null },
+        long.TryParse(row[3], NumberStyles.None, CultureInfo.InvariantCulture, out long size) ? size : 0);
+
+    /// <summary>Tenths of a kelvin. Some PCs answer with a fixed or absurd number: better nothing than that.</summary>
+    public static int? Heat(IEnumerable<string?> tenths)
     {
-        if (Turbo.Pc is null || !HasBattery())
+        var heats = tenths.Select(t => double.TryParse(t, NumberStyles.None, CultureInfo.InvariantCulture, out double n) ? n / 10 - 273.15 : 0).Where(c => c is > 15 and < 115).ToList();
+        return heats.Count > 0 ? (int)Math.Round(heats.Max()) : null;
+    }
+
+    // ---- The battery -----------------------------------------------------------------------------
+
+    /// <summary>A new battery may hold a little more than it says; one that says nonsense says nothing.</summary>
+    public static BatteryHealth? Judge(long design, long full, long cycles) => design is > 0 and < int.MaxValue && full > 0 && full < design * 1.5
+        ? new BatteryHealth((int)design, (int)Math.Min(design, full), cycles is > 0 and < 100_000 ? (int)cycles : null) : null;
+
+    /// <summary>Asked of the battery itself, as Windows' own battery report does.</summary>
+    private static BatteryHealth? Battery()
+    {
+        var kind = new Guid("72631e54-78a4-11d0-bcf7-00aa00b7b32a");   // GUID_DEVCLASS_BATTERY
+        if (CM_Get_Device_Interface_List_Size(out int length, ref kind, null, 0) != 0 || length <= 1)
             return null;
-        string file = Path.Combine(Paths.Cache, "battery.xml");
-        try
+        var names = new char[length];
+        if (CM_Get_Device_Interface_List(ref kind, null, names, length, 0) != 0)
+            return null;
+        foreach (string name in new string(names).Split('\0', StringSplitOptions.RemoveEmptyEntries))
         {
-            Directory.CreateDirectory(Paths.Cache);
-            await RunAsync(Path.Combine(Environment.SystemDirectory, "powercfg.exe"), new[] { "/batteryreport", "/xml", "/output", file }, ct);
-            return File.Exists(file) ? ParseBattery(await File.ReadAllTextAsync(file, ct)) : null;
+            using var battery = CreateFile(name, 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+            int wait = 0;
+            // Its number changes when it is taken out and put back; the questions need it.
+            if (battery.IsInvalid || !DeviceIoControl(battery, 0x294040, ref wait, 4, out int tag, 4, out _, IntPtr.Zero) || tag == 0)
+                continue;
+            var question = new BatteryQuestion { Tag = tag };   // BatteryInformation
+            var info = new uint[9];
+            if (DeviceIoControl(battery, 0x294044, ref question, Marshal.SizeOf<BatteryQuestion>(), info, 36, out int got, IntPtr.Zero) && got == 36
+                && Judge(info[3], info[4], info[8]) is { } health)
+                return health;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception) { Logger.Warn("Health::Battery", ex.Message); return null; }
-        finally { try { File.Delete(file); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } }
-    }
-
-    public static BatteryHealth? ParseBattery(string xml)
-    {
-        try
-        {
-            var battery = XDocument.Parse(xml).Descendants().FirstOrDefault(e => e.Name.LocalName == "Battery");
-            int? Read(string name) => int.TryParse(battery?.Elements().FirstOrDefault(e => e.Name.LocalName == name)?.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out int n) ? n : null;
-            // A new battery may hold a little more than it says; one that says nonsense says nothing.
-            return Read("DesignCapacity") is > 0 and var design && Read("FullChargeCapacity") is > 0 and var full && full < design * 1.5
-                ? new BatteryHealth(design, Math.Min(design, full), Read("CycleCount") is > 0 and var cycles ? cycles : null) : null;
-        }
-        catch (System.Xml.XmlException ex) { Logger.Warn("Health::ParseBattery", ex.Message); return null; }
+        return null;
     }
 
     private static bool HasBattery() => GetSystemPowerStatus(out var status) && (status.Flags & 128) == 0 && status.Flags != 255;
 
-    private static Task<string> PowerShellAsync(string script, CancellationToken ct) =>
-        RunAsync(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"),
-            new[] { "-NoProfile", "-NonInteractive", "-EncodedCommand", Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes("$ProgressPreference='SilentlyContinue';[Console]::OutputEncoding=[Text.Encoding]::UTF8;" + script)) }, ct);
-
-    private static async Task<string> RunAsync(string exe, string[] args, CancellationToken ct)
-    {
-        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        limit.CancelAfter(TimeSpan.FromSeconds(40));
-        var info = new ProcessStartInfo(exe) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, StandardOutputEncoding = System.Text.Encoding.UTF8 };
-        foreach (string arg in args)
-            info.ArgumentList.Add(arg);
-        ct.ThrowIfCancellationRequested();
-        using var process = Process.Start(info)!;
-        try
-        {
-            string text = await process.StandardOutput.ReadToEndAsync(limit.Token);
-            await process.WaitForExitAsync(limit.Token);
-            return text;
-        }
-        catch (OperationCanceledException)
-        {
-            try { process.Kill(); } catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
-            ct.ThrowIfCancellationRequested();
-            return "";
-        }
-    }
-
-    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    [StructLayout(LayoutKind.Sequential)]
     private struct PowerStatus { public byte Plugged, Flags, Percent, Saver; public int Left, Full; }
-    [System.Runtime.InteropServices.DllImport("kernel32.dll")] private static extern bool GetSystemPowerStatus(out PowerStatus status);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BatteryQuestion { public int Tag, What, Rate; }
+
+    [DllImport("kernel32.dll")] private static extern bool GetSystemPowerStatus(out PowerStatus status);
+    [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode, EntryPoint = "CM_Get_Device_Interface_List_SizeW")] private static extern int CM_Get_Device_Interface_List_Size(out int length, ref Guid kind, string? device, int flags);
+    [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode, EntryPoint = "CM_Get_Device_Interface_ListW")] private static extern int CM_Get_Device_Interface_List(ref Guid kind, string? device, [Out] char[] names, int length, int flags);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "CreateFileW")]
+    private static extern SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr security, uint creation, uint flags, IntPtr template);
+    [DllImport("kernel32.dll")]
+    private static extern bool DeviceIoControl(SafeFileHandle device, uint code, ref int input, int inputSize, out int output, int outputSize, out int returned, IntPtr overlapped);
+    [DllImport("kernel32.dll")]
+    private static extern bool DeviceIoControl(SafeFileHandle device, uint code, ref BatteryQuestion input, int inputSize, [Out] uint[] output, int outputSize, out int returned, IntPtr overlapped);
 }

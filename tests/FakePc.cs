@@ -96,8 +96,15 @@ public sealed class FakePc : IOptimizerSystem
 
     /// <summary>Null: a Windows without power modes.</summary>
     public Guid? Mode;
-    public Guid? PowerMode() => Mode;
-    public bool SetPowerMode(Guid mode) { BeforeChange?.Invoke(); Mode = mode; return true; }
+    /// <summary>Set for a laptop with Windows 10: the battery's own mode, and only the one in use is seen and changed.</summary>
+    public Guid? BatteryMode;
+    public Guid? PowerMode() => OnBattery && BatteryMode is not null ? BatteryMode : Mode;
+    public bool SetPowerMode(Guid mode)
+    {
+        BeforeChange?.Invoke();
+        if (OnBattery && BatteryMode is not null) BatteryMode = mode; else Mode = mode;
+        return true;
+    }
 
     public static readonly DisplayMode Normal = new(1920, 1080, 144);
     public DisplayMode Screen = Normal;
@@ -143,4 +150,9 @@ public static class PrivateRegistry
 
     [DllImport("advapi32.dll", CharSet = CharSet.Unicode)]
     private static extern int RegLoadAppKey(string file, out SafeRegistryHandle key, uint access, uint options, uint reserved);
+}
+
+public sealed class Leave(Action how) : IDisposable
+{
+    public void Dispose() => how();
 }

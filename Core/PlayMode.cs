@@ -69,10 +69,11 @@ public static class PlayMode
     /// <summary>True when more power is in use now.</summary>
     private static bool PowerUp(PlayUndo undo)
     {
+        Power.Settle();
         if (Power.Now() is not { } now || Power.ForPlaying(now) is not { } best || now == best)
             return false;
         bool battery = Turbo.Pc.OnBattery;
-        undo.PowerWaits = battery && !Power.OnlyPlugged(best);
+        undo.PowerWaits = battery && !Power.OnlyPlugged(now);
         if (undo.PowerWaits)
             return false;
         (undo.PowerBefore, undo.PowerOurs) = (now, best);
@@ -84,8 +85,7 @@ public static class PlayMode
 
     private static void PowerBack(PlayUndo undo)
     {
-        if (undo is { PowerBefore: { } before, PowerOurs: { } ours } && Power.Now() is { } now && Power.Back(before, ours, now) is var back && back != now)
-            Power.Set(back);   // If it is something else, someone chose it meanwhile.
+        Power.GiveBack(undo.PowerBefore, undo.PowerOurs);
         (undo.PowerBefore, undo.PowerOurs) = (null, null);
     }
 

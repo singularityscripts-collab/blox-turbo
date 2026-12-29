@@ -46,7 +46,7 @@ async Task Check(string id, string name, Func<Task> body)
 void Expect(bool condition, string what) { if (!condition) throw new Exception(what); }
 void Same<T>(T got, T wanted, string what) { if (!EqualityComparer<T>.Default.Equals(got, wanted)) throw new Exception($"{what}: {got}, not {wanted}"); }
 (int, int, bool) Did(PlayStart did) => (did.SteppedBack, did.Closed, did.Power);
-FakePc Pc() { var pc = new FakePc(); Turbo.Pc = pc; Turbo.Modes = null; Turbo.Data.Originals.Clear(); Turbo.Data.Roles.Clear(); Turbo.Data.Playing = null; Turbo.Data.PlayPower = Turbo.Data.Reopen = true; Turbo.Save(); return pc; }
+FakePc Pc() { var pc = new FakePc(); Turbo.Pc = pc; Turbo.Modes = null; Turbo.Data.Originals.Clear(); Turbo.Data.Roles.Clear(); Turbo.Data.Playing = null; Turbo.Data.PowerLater = null; Turbo.Data.PlayPower = Turbo.Data.Reopen = true; Turbo.Save(); return pc; }
 OpenProgram Open(params FakePc.Proc[] procs) => new(procs[0].Entry.Name, procs[0].Path!, 100, 0, procs.Select(p => p.Entry).ToList(), procs.Any(p => p.Window));
 var now = DateTime.UtcNow;
 string local = Path.Combine(sandbox, "AppData", "Local"), temp = Path.Combine(local, "Temp");
@@ -129,7 +129,7 @@ await Check("C8", "temp: uma pasta com algo em uso, ou novo desde a busca, fica 
     Pc();
     string part = Put(Path.Combine(temp, "c8a", "part.dll"), 5, 9), used = Put(Path.Combine(temp, "c8a", "sub", "used.dll"), 7, 9);
     string old = Put(Path.Combine(temp, "c8b", "old"), 5, 9), gone = Put(Path.Combine(temp, "c8c", "gone"), 3, 9);
-    var files = Cleaner.Find(Group("temp"), now).Where(f => f.Path.Contains("c8")).ToList();
+    var files = Cleaner.Find(Group("temp"), now).Where(f => f.Path.Contains(@"\c8")).ToList();
     Same(files.Count, 4, "files");
     Put(Path.Combine(temp, "c8b", "new"), 5, 0);
     using (File.Open(used, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
@@ -310,6 +310,97 @@ await Check("W6", "notebook: o modo da tomada e o da bateria voltam cada um ao s
     Turbo.Load();
     Tweak.UndoAll();
     Expect(modes.Plug == Guid.Empty && modes.Battery == saving && Turbo.Data.Originals.Count == 0, "the old version's wasn't undone");
+});
+await Check("W7", "notebook com Windows 10: o modo que não dá para ver agora volta quando a tomada muda", async () =>
+{
+    Guid best = new("ded574b5-45a0-4f42-8737-46345c09c238"), saving = new("961cc777-2547-4f9d-8174-7d86181b8a7a");
+    FakePc Laptop()
+    {
+        var pc = Pc();
+        pc.Plans.RemoveAll(p => p.IsHighPerformance);
+        (pc.Mode, pc.BatteryMode) = (Guid.Empty, saving);
+        return pc;
+    }
+    // The game ends on battery: the plug's goes back with the plug, even if the app was closed meanwhile.
+    var pc = Laptop();
+    Same(Did(await PlayMode.StartAsync(Array.Empty<OpenProgram>())), (0, 0, true), "did");
+    pc.OnBattery = true;
+    PlayMode.Tick(now);
+    PlayMode.Stop();
+    Expect(pc.Mode == best && pc.BatteryMode == saving && Turbo.Data.PowerLater is not null, "it can't have changed yet");
+    Power.Settle();
+    Turbo.Load();
+    pc.OnBattery = false;
+    Power.Settle();
+    Expect(pc.Mode == Guid.Empty && pc.BatteryMode == saving && Turbo.Data.PowerLater is null, "the plug's wasn't given back");
+    // Started on battery: it waits for the plug.
+    pc.OnBattery = true;
+    await PlayMode.StartAsync(Array.Empty<OpenProgram>());
+    Expect(pc.BatteryMode == saving && Turbo.Data.Playing!.PowerWaits, "changed on battery");
+    pc.OnBattery = false; PlayMode.Tick(now); Same(pc.Mode, best, "plugged");
+    PlayMode.Stop(); Same(pc.Mode, Guid.Empty, "end");
+    // The setting: turned on with each, undone on battery.
+    var power = Tweak.All.First(t => t.Key == "power");
+    Expect(power.Set(true), "plug");
+    pc.OnBattery = true;
+    Expect(!power.IsOn && power.Set(true) && pc.BatteryMode == best, "battery");
+    Tweak.UndoAll();
+    Expect(pc.BatteryMode == saving && !power.IsChanged, "the battery's wasn't undone");
+    pc.OnBattery = false;
+    Power.Settle();
+    Same(pc.Mode, Guid.Empty, "the plug's wasn't undone");
+    // Chosen by the person meanwhile: it stays.
+    power.Set(true); pc.OnBattery = true; Tweak.UndoAll(); pc.Mode = saving; pc.OnBattery = false; Power.Settle();
+    Expect(pc.Mode == saving && Turbo.Data.PowerLater is null, "over the person's");
+    // What version 1.0.1 wrote down there.
+    pc = Laptop();
+    pc.Mode = best;
+    Turbo.Data.Originals["power"] = new Original { Before = $"mode:{Guid.Empty}", Ours = $"mode:{best}" };
+    Turbo.Save();
+    pc.OnBattery = true;
+    Turbo.Load(); Tweak.UndoAll();
+    pc.OnBattery = false; Power.Settle();
+    Expect(pc.Mode == Guid.Empty && pc.BatteryMode == saving, "the old version's");
+});
+await Check("W8", "uma recusa no meio não faz esquecer como era", async () =>
+{
+    var pc = Pc();
+    var power = Tweak.All.First(t => t.Key == "power");
+    power.Set(true);
+    Turbo.Pc = new ReadOnlyOptimizerSystem(pc);
+    Expect(!power.Set(false) && power.IsOn && power.IsChanged, "forgot at the refusal");
+    Turbo.Pc = pc;
+    Tweak.UndoAll();
+    Same(pc.Active, FakePc.Balanced, "plan");
+    // The disk refuses: nothing changes, and nothing more is written down.
+    string file = Path.Combine(Paths.StateDir, "Turbo.json");
+    const string path = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+    using var state = Turbo.User.CreateSubKey(path);
+    var item = new StartupItem("Chat8", "x", path, "Chat8", true);
+    Expect(Startup.Set(item, false), "off");
+    byte[] off = (byte[])state.GetValue("Chat8")!;
+    using (File.Open(file, FileMode.Open, FileAccess.Read, FileShare.Read))
+        Expect(!Startup.Set(item, true) && !power.Set(true) && !power.IsChanged && ((byte[])state.GetValue("Chat8")!).SequenceEqual(off), "changed without writing down");
+    Startup.UndoAll();
+    Expect(state.GetValue("Chat8") is null && Turbo.Data.Originals.Count == 0, "how it was before the first change was lost");
+    await Task.CompletedTask;
+});
+await Check("W9", "um valor de outro tipo, deixado por outro programa, volta igual", async () =>
+{
+    Pc();
+    var tweak = Tweak.All.First(t => t.Key == "transparency");
+    using var key = Turbo.User.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+    foreach (var (value, kind) in new (object, Microsoft.Win32.RegistryValueKind)[] { ("1", Microsoft.Win32.RegistryValueKind.String), ("%x%", Microsoft.Win32.RegistryValueKind.ExpandString), (new byte[] { 1, 0 }, Microsoft.Win32.RegistryValueKind.Binary), (1L, Microsoft.Win32.RegistryValueKind.QWord), (new[] { "a", "b" }, Microsoft.Win32.RegistryValueKind.MultiString), (-1, Microsoft.Win32.RegistryValueKind.DWord) })
+    {
+        key.SetValue("EnableTransparency", value, kind);
+        Expect(tweak.Set(true) && key.GetValue("EnableTransparency") is 0, "on over " + kind);
+        Turbo.Load();
+        tweak.Undo();
+        object? back = key.GetValue("EnableTransparency", null, Microsoft.Win32.RegistryValueOptions.DoNotExpandEnvironmentNames);
+        Expect(key.GetValueKind("EnableTransparency") == kind && System.Text.Json.JsonSerializer.Serialize(back) == System.Text.Json.JsonSerializer.Serialize(value), $"{kind} came back as {key.GetValueKind("EnableTransparency")} {back}");
+    }
+    key.DeleteValue("EnableTransparency");
+    await Task.CompletedTask;
 });
 await Check("T1", "arquivo de estado preso por outro programa: nada muda, e o que era antes não se perde", async () =>
 {
@@ -551,20 +642,27 @@ await Check("E1", "espaço: soma certo, ordena, pula atalhos e pode parar", asyn
     Same(string.Join(",", space.Biggest.Select(f => Path.GetFileName(f.Path))), "two.bin,one.bin,three.bin", "files");
     Same(space.Root.Folders[0].Folders[0].Path, Path.Combine(root, "a", "in"), "path");
     try { Space.Scan(root, null, new CancellationToken(true)); Expect(false, "didn't stop"); } catch (OperationCanceledException) { }
+    // Two names for one file, as Windows does with its own: its space counts once.
+    Expect(CreateHardLink(Path.Combine(root, "b", "again.bin"), Path.Combine(root, "a", "one.bin"), 0), "no hard link");
+    Same(Space.Scan(root, null, default).Root.Size, (95L << 20) + 100, "size with a file of two names");
+    // More than fits in one answer of Windows, a long path and an accent.
+    string deep = Path.Combine(root, "many", new string('x', 120), new string('y', 120), "ação");
+    for (int i = 0; i < 700; i++) Put(Path.Combine(deep, $"arquivo número {i}.txt"), 10, 0);
+    var again = Space.Scan(root, null, default);
+    Expect(again.Root.Size == (95L << 20) + 7100 && again.Files == 704 && again.Skipped == 0, $"{again.Root.Size} in {again.Files}, {again.Skipped} skipped");
     Expect(Space.Explain(@"C:\hiberfil.sys") is not null && Space.Explain(@"C:\x\hiberfil.sys") is null && Space.Explain(@"C:\Windows") is not null, "explain");
     await Task.CompletedTask;
 });
 await Check("H1", "saúde: entende disco, bateria e temperatura, e o que não faz sentido some", async () =>
 {
-    var (disks, heat) = Health.ParseHardware("""{"disks":[{"FriendlyName":"Patriot","MediaType":4,"HealthStatus":0,"Size":240057409536},{"FriendlyName":"Old","MediaType":3,"HealthStatus":2,"Size":null}],"heat":[3331,0]}""");
-    Expect(disks[0] is { IsSsd: true, IsWell: true } && disks[1] is { IsSsd: false, IsWell: false, Size: 0 }, "disks");
-    Same(heat, 60, "heat");
-    Same(Health.ParseHardware("""{"disks":{"FriendlyName":"One","MediaType":0,"HealthStatus":5,"Size":1},"heat":3331}""").Disks.Single(), new DiskHealth("One", null, null, 1), "single");
-    foreach (string bad in new[] { "", "[]", "{}", "{\"disks\":null,\"heat\":null}", "{\"heat\":[2731]}" })
-        Expect(Health.ParseHardware(bad) is { Disks.Count: 0, Celsius: null }, "bad " + bad);
-    var battery = Health.ParseBattery("<BatteryReport xmlns=\"x\"><Batteries><Battery><DesignCapacity>38000</DesignCapacity><FullChargeCapacity>12106</FullChargeCapacity><CycleCount>638</CycleCount></Battery></Batteries></BatteryReport>");
-    Expect(battery is { Percent: 32, Cycles: 638 }, battery?.ToString() ?? "null");
-    Expect(Health.ParseBattery("<x/>") is null && Health.ParseBattery("nope") is null, "bad battery");
+    Same(Health.Disk(new[] { "Patriot ", "4", "0", "240057409536" }), new DiskHealth("Patriot", true, true, 240057409536), "ssd");
+    Same(Health.Disk(new[] { "Old", "3", "2", null }), new DiskHealth("Old", false, false, 0), "old");
+    Same(Health.Disk(new[] { null, "0", "5", "1" }), new DiskHealth("?", null, null, 1), "says nothing");
+    Same(Health.Heat(new[] { "3331", "0" }), 60, "heat");
+    Expect(Health.Heat(Array.Empty<string>()) is null && Health.Heat(new[] { "2731", null, "x" }) is null, "bad heat");
+    Expect(Health.Judge(38000, 12106, 638) is { Percent: 32, Cycles: 638 }, "battery");
+    Expect(Health.Judge(38000, 39000, 0) is { Percent: 100, Cycles: null }, "new battery");
+    Expect(Health.Judge(0, 0, 0) is null && Health.Judge(0xFFFFFFFF, 0xFFFFFFFF, 5) is null && Health.Judge(1000, 9000, 5) is null, "bad battery");
     await Task.CompletedTask;
 });
 await Check("D1", "diagnóstico: PC bom não inventa problema; PC ruim aponta o certo", async () =>
@@ -573,6 +671,8 @@ await Check("D1", "diagnóstico: PC bom não inventa problema; PC ruim aponta o 
     var good = new PcFacts { MemoryTotal = 16L << 30, MemoryFree = 9L << 30, CpuBusy = 0.05, DiskFree = 200L << 30, DiskTotal = 480L << 30, HardDisk = false, StartupPrograms = 3, Uptime = TimeSpan.FromHours(3), CpuLimit = 1 };
     Same(Checkup.Judge(good).Count, 0, "good");
     Same(Checkup.Judge(new PcFacts()).Count, 0, "unknown");
+    Same(Checkup.Judge(new PcFacts { DiskFree = 60L << 30, DiskTotal = 1900L << 30 }).Count, 0, "60 GB free on a big drive isn't short");
+    Same(string.Join(",", new[] { 45L, 15L }.SelectMany(gb => Checkup.Judge(new PcFacts { DiskFree = gb << 30, DiskTotal = 1900L << 30 })).Select(f => f.Important)), "False,True", "a big drive getting full");
     Same(string.Join(",", Checkup.Judge(new PcFacts { CpuLimit = 0.5, PowerSaverPlan = true }).Select(f => f.Id)), "plan", "one cause said twice");
     var bad = Checkup.Judge(new PcFacts { MemoryTotal = 8L << 30, MemoryFree = 500L << 20, Biggest = ("Chrome", 3L << 30), CpuBusy = 0.9, Busiest = ("Chrome", 0.6), DiskFree = 3L << 30, DiskTotal = 240L << 30, HardDisk = true, StartupPrograms = 9, Uptime = TimeSpan.FromDays(12), OnBattery = true, BatterySaver = true, PowerSaverPlan = true, CpuLimit = 0.5, RecordsInBackground = true });
     Same(string.Join(",", bad.Select(f => f.Id)), "saver,plan,disk,memory,cpu,hdd,startup,uptime,recording", "bad");
@@ -597,41 +697,48 @@ await Check("L1", "os textos das duas partes, em português", async () =>
 });
 await Check("R2", "com um programa de verdade: dá passagem, volta ao normal, fecha e abre de novo", async () =>
 {
+    // A name of its own: other runs of these tests, and dummies one left open, aren't taken for it.
+    string exe = Path.Combine(AppContext.BaseDirectory, $"TurboDummy-{Guid.NewGuid().ToString("N")[..8]}.exe");
+    File.Copy(Environment.ProcessPath!, exe);
     Pc();
     Turbo.Data.PlayPower = false;   // The real PC's power stays as it is.
     Turbo.Pc = new WindowsOptimizerSystem();
     Environment.SetEnvironmentVariable("TURBO_DUMMY", "1");
-    using var dummy = Process.Start(new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false })!;
+    using var dummy = Process.Start(new ProcessStartInfo(exe) { UseShellExecute = false })!;
     try
     {
         OpenProgram? mine = null;
         for (int i = 0; i < 20 && mine is null; i++)
             mine = (await Programs.OpenAsync(TimeSpan.FromMilliseconds(300))).FirstOrDefault(p => p.HasWindow && p.Processes.Any(x => x.Pid == dummy.Id));
         Expect(mine is not null, "not on the list");
-        mine = mine! with { Processes = mine!.Processes.Where(p => p.Pid == dummy.Id).ToList() };   // Not this test itself.
-        await PlayMode.StartAsync(new[] { mine });
+        await PlayMode.StartAsync(new[] { mine! });
         dummy.Refresh();
         Same(dummy.PriorityClass, ProcessPriorityClass.BelowNormal, "priority");
         PlayMode.Stop();
         dummy.Refresh();
         Same(dummy.PriorityClass, ProcessPriorityClass.Normal, "priority after");
-        PlayMode.SetRole(mine.Path, PlayRole.Close);
+        PlayMode.SetRole(mine!.Path, PlayRole.Close);
         Same((await PlayMode.StartAsync(new[] { mine })).Closed, 1, "closed");
         Expect(dummy.WaitForExit(3000), "still running");
         PlayMode.Stop();
         await Task.Delay(1500);
-        var again = Process.GetProcessesByName("TurboTests").Where(p => p.StartTime > dummy.StartTime && p.Id != Environment.ProcessId).ToList();
+        var again = Process.GetProcessesByName(Path.GetFileNameWithoutExtension(exe)).ToList();
+        again.ForEach(p => { p.Kill(); p.WaitForExit(3000); });
         Same(again.Count, 1, "opened again");
-        again.ForEach(p => p.Kill());
     }
     finally
     {
         Environment.SetEnvironmentVariable("TURBO_DUMMY", null);
-        if (!dummy.HasExited) dummy.Kill();
+        if (!dummy.HasExited) { dummy.Kill(); dummy.WaitForExit(3000); }
+        File.Delete(exe);
     }
 });
 await Check("R3", "de verdade: o que um programa atrasado abre nasce atrasado, e volta ao normal", async () =>
 {
+    // Two runs of these tests at once would take each other's dummies for their own.
+    using var turn = new Semaphore(1, 1, "BloxTurbo-testes-dummy");
+    turn.WaitOne();
+    using var leave = new Leave(() => turn.Release());
     Pc();
     Turbo.Data.PlayPower = false;
     var real = new WindowsOptimizerSystem();
@@ -674,6 +781,9 @@ await Check("R1", "neste PC, só olhando: o diagnóstico, os programas e a saúd
     Expect(health.Disks.Count > 0, "no disk");
     Console.WriteLine($"      lista {listed} ms, saúde {clock.ElapsedMilliseconds} ms; {programs.Count} programas; disco {(health.Disks[0].IsWell == true ? "bem" : "?")}, bateria {health.Battery?.Percent}%, {health.Celsius} C; achados: {string.Join(",", Checkup.Judge(facts).Select(f => f.Id))}");
 });
+
+[System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, EntryPoint = "CreateHardLinkW")]
+static extern bool CreateHardLink(string link, string file, nint security);
 
 Console.WriteLine($"\n{ok} ok, {bugs} bugs");
 for (int i = 0; i < 5; i++)

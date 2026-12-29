@@ -14,6 +14,8 @@ public partial class HomePage : UserControl
     private DateTime _listedAt;
     private static PcFacts? _facts;   // Kept between visits: looking takes two seconds.
     private static bool _measuring;   // Whatever page is open meanwhile.
+    private static string _measured = "";   // How it goes, or how it ended.
+    private static event Action? Measured;
 
     /// <summary>How the play mode is going, or how it ended; made when shown, as the language may change.</summary>
     internal static Func<string>? News { get; set; }
@@ -30,6 +32,11 @@ public partial class HomePage : UserControl
         ShowReadings();
         // The mode may end while the page is open, or have ended while another one was.
         EventHandler changed = (_, _) => Dispatcher.BeginInvoke(ShowPlaying);
+        Action measured = () =>
+        {
+            ShowMeasuring();
+            ShowReadings();
+        };
         // Programs may have opened or closed while the person was away: only the ones on the list are touched.
         EventHandler back = async (_, _) =>
         {
@@ -39,15 +46,18 @@ public partial class HomePage : UserControl
         Loaded += async (_, _) =>
         {
             PlayTimer.Changed += changed;
+            Measured += measured;
             window.Activated += back;
             await LookAsync();
         };
         Unloaded += (_, _) =>
         {
             PlayTimer.Changed -= changed;
+            Measured -= measured;
             window.Activated -= back;
         };
-        MeasureButton.IsEnabled = !_measuring;
+        if (_measuring)
+            ShowMeasuring();
         if (_facts is not null)
             ShowFindings(_facts);
         _ready = true;
@@ -129,7 +139,7 @@ public partial class HomePage : UserControl
             {
                 PlayTimer.Stop();
                 await Task.Run(() => PlayMode.Stop());
-                News = () => L.T("Everything is back to how it was.");
+                News = () => AppPages.Back(L.T("Everything is back to how it was."));
                 await ListAsync();
                 return;
             }
@@ -205,30 +215,30 @@ public partial class HomePage : UserControl
 
     private async void OnMeasure(object sender, RoutedEventArgs e)
     {
-        MeasureButton.IsEnabled = false;
         _measuring = true;
+        MeasureButton.IsEnabled = false;
         try
         {
             var owners = Turbo.Pc.WindowOwners();
             if (Turbo.Pc.Processes(PlayMode.Player).FirstOrDefault(p => owners?.Contains(p.Pid) == true) is not { } player)
             {
-                MeasureSection.Description = L.T("Open a game first, then come back and click Measure FPS.");
+                Say(L.T("Open a game first, then come back and click Measure FPS."));
                 return;
             }
             for (int left = 5; left > 0; left--)
             {
-                MeasureSection.Description = L.F($"Go to the game now: counting starts in {left}…");
+                Say(L.F($"Go to the game now: counting starts in {left}…"));
                 await Task.Delay(1000);
             }
-            MeasureSection.Description = L.F($"Counting frames for {MeasureFor.TotalSeconds:0} seconds. Stay in the game…");
+            Say(L.F($"Counting frames for {MeasureFor.TotalSeconds:0} seconds. Stay in the game…"));
             IntPtr game;
             using (var process = System.Diagnostics.Process.GetProcessById(player.Pid))
                 game = process.MainWindowHandle;
             var times = game == IntPtr.Zero ? new() : await FrameMeter.MeasureAsync(game, MeasureFor);
             if (times is null)
-                MeasureSection.Description = L.T("This Windows doesn't let other programs count frames. It needs Windows 10 version 1903 or newer.");
+                Say(L.T("This Windows doesn't let other programs count frames. It needs Windows 10 version 1903 or newer."));
             else if (FrameStats.From(times) is not { } result)
-                MeasureSection.Description = L.T("Almost no frames appeared. Was the game minimized, or closed? Try again with it on the screen.");
+                Say(L.T("Almost no frames appeared. Was the game minimized, or closed? Try again with it on the screen."));
             else
             {
                 lock (Turbo.Gate)
@@ -238,26 +248,38 @@ public partial class HomePage : UserControl
                         Turbo.Data.Readings.RemoveRange(FrameStats.Keep, Turbo.Data.Readings.Count - FrameStats.Keep);
                     Turbo.Save();
                 }
-                MeasureSection.Description = Turbo.Pc.CurrentDisplayMode() is { } screen && result.Fps >= screen.Hz * 0.97
+                Say(Turbo.Pc.CurrentDisplayMode() is { } screen && result.Fps >= screen.Hz * 0.97
                     ? L.F($"{result.Fps:0} FPS. That is all your screen can show ({screen.Hz} Hz), so the game may be doing even better.")
-                    : L.F($"{result.Fps:0} FPS. The slowest moments were at {result.LowFps:0}.");
-                ShowReadings();
+                    : L.F($"{result.Fps:0} FPS. The slowest moments were at {result.LowFps:0}."));
             }
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
         {
-            MeasureSection.Description = L.T("The game closed before the end.");
+            Say(L.T("The game closed before the end."));
         }
         catch (Exception ex)
         {
             Logger.Error("HomePage::Measure", ex);
-            MeasureSection.Description = L.T("Windows didn't answer. Try again.");
+            Say(L.T("Windows didn't answer. Try again."));
         }
         finally
         {
             _measuring = false;
-            MeasureButton.IsEnabled = true;
+            Measured?.Invoke();
         }
+    }
+
+    private static void Say(string text)
+    {
+        _measured = text;
+        Measured?.Invoke();
+    }
+
+    /// <summary>On the page that is open now: it may not be the one where the button was clicked.</summary>
+    private void ShowMeasuring()
+    {
+        MeasureSection.Description = _measured;
+        MeasureButton.IsEnabled = !_measuring;
     }
 
     private void ShowReadings()
@@ -295,7 +317,7 @@ public static class PlayTimer
             else if (await Task.Run(() => PlayMode.Tick(DateTime.UtcNow)))
             {
                 Timer.Stop();
-                HomePage.News = () => L.T("The game closed, and everything is back to how it was.");
+                HomePage.News = () => AppPages.Back(L.T("The game closed, and everything is back to how it was."));
                 Changed?.Invoke(null, EventArgs.Empty);
             }
         }
@@ -303,6 +325,12 @@ public static class PlayTimer
         finally { _busy = false; }
     };
 
-    public static void Start() => Timer.Start();
+    public static void Start()
+    {
+        Timer.Start();
+        Tell();   // The page where it was started may not be the one that is open now.
+    }
+
     public static void Stop() => Timer.Stop();
+    public static void Tell() => Changed?.Invoke(null, EventArgs.Empty);
 }

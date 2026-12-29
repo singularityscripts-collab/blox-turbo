@@ -45,9 +45,10 @@ public static class Checkup
             Add("limit", true, L.F($"The processor is held at {pc.CpuLimit * 100:0}% of its speed"), L.T("It is usually heat. Clean the fans and keep the laptop on a hard surface."), page: "Health");
         if (pc.DiskFree is { } free && pc.DiskTotal is > 0 and var size)
         {
-            if (free < 5L << 30 || free < size * 0.05)
+            // A part of the drive, up to a point: 45 GB free on a big one are enough for Windows.
+            if (free < 5L << 30 || free < Math.Min(size * 0.05, 20L << 30))
                 Add("disk", true, L.F($"Only {Gb(free)} free on the Windows drive"), L.T("Windows slows down when it runs out of room, and updates fail."), page: "Clean");
-            else if (free < size * 0.12)
+            else if (free < Math.Min(size * 0.12, 50L << 30))
                 Add("disk", false, L.F($"{Gb(free)} free on the Windows drive"), L.T("It works, but it is getting short."), page: "Space");
         }
         if (pc.MemoryTotal is > 0 and var total)
@@ -78,8 +79,9 @@ public static class Checkup
 
     public static async Task<PcFacts> LookAsync()
     {
+        var watching = CpuBusyAsync(TimeSpan.FromSeconds(1.2));   // Both look at the same moment.
         var programs = await Programs.OpenAsync(TimeSpan.FromSeconds(1.2));
-        double? busy = await CpuBusyAsync();
+        double? busy = await watching;
         return await Task.Run(() =>
         {
             var memory = new MemoryStatus { Length = (uint)Marshal.SizeOf<MemoryStatus>() };
@@ -109,15 +111,17 @@ public static class Checkup
         });
     }
 
-    private static async Task<double?> CpuBusyAsync()
+    /// <summary>How busy the processor is with everything but this app, which is working to find out.</summary>
+    private static async Task<double?> CpuBusyAsync(TimeSpan watch)
     {
+        var before = Environment.CpuUsage.TotalTime;
         if (!GetSystemTimes(out long idle1, out long kernel1, out long user1))
             return null;
-        await Task.Delay(1000);
+        await Task.Delay(watch);
         if (!GetSystemTimes(out long idle2, out long kernel2, out long user2))
             return null;
-        double all = kernel2 - kernel1 + (user2 - user1);   // Kernel time includes the idle time.
-        return all <= 0 ? null : Math.Clamp(1 - (idle2 - idle1) / all, 0, 1);
+        double all = kernel2 - kernel1 + (user2 - user1), ours = (Environment.CpuUsage.TotalTime - before).Ticks;   // Kernel time includes the idle time.
+        return all <= 0 ? null : Math.Clamp(1 - (idle2 - idle1 + ours) / all, 0, 1);
     }
 
     private static double? CpuLimit()

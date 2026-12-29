@@ -39,6 +39,8 @@ public partial class ProgramsPage : UserControl
                 StartupList.Children.Add(Ui.Line(item.Name, Startup.FileOf(item.Command) ?? item.Command, Ui.Toggle(item.IsOn, L.F($"{item.Name} opens with Windows"), on =>
                 {
                     bool done = Startup.Set(item, on);
+                    if (!done)
+                        MessageDialog.Show(_window, L.T("Windows didn't allow it"), L.T("Something on this PC, like a school's or a company's rules, keeps this setting."));
                     _window.RefreshStatus();
                     return done;
                 })));

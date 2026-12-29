@@ -21,7 +21,11 @@ public static class AppPages
     {
         Turbo.Load();
         Installer.BeforeUninstall = UndoEverything;
-        App.First = () => PlayMode.Stop(reopen: false);   // Left on by a crash or a power cut.
+        App.First = () =>
+        {
+            PlayMode.Stop(reopen: false);   // Left on by a crash or a power cut.
+            Power.Settle();
+        };
     }
 
     public static bool Handle(string[] args)
@@ -29,6 +33,13 @@ public static class AppPages
         bool leaving = false;
         System.Windows.Application.Current.SessionEnding += (_, _) => leaving = true;
         System.Windows.Application.Current.Exit += (_, _) => PlayMode.Stop(reopen: !leaving);
+        Microsoft.Win32.SystemEvents.PowerModeChanged += async (_, e) =>
+        {
+            if (e.Mode != Microsoft.Win32.PowerModes.StatusChange || Turbo.Data.PowerLater is null)
+                return;
+            await Task.Run(Power.Settle);
+            PlayTimer.Tell();
+        };
         return true;
     }
 
@@ -40,9 +51,15 @@ public static class AppPages
         Startup.UndoAll();
     }
 
+    private static string Rest => L.T("The rest of the power setting goes back when you plug the laptop in or out.");
+
+    /// <summary>"Everything is back", unless something still waits for the plug.</summary>
+    public static string Back(string text) => Power.Waits ? text + " " + Rest : text;
+
     public static string UninstallWarning => L.T("What it changed in Windows goes back to how it was, and the app and its settings are removed.");
 
     public static string Status() => PlayMode.IsOn ? L.T("Play mode is on.")
+        : Power.Waits ? Rest
         : Turbo.Data.Originals.Count switch
         {
             0 => L.T("Nothing changed in Windows."),

@@ -113,8 +113,16 @@ public static class Cleaner
                         continue;
                     try
                     {
-                        var files = entry is DirectoryInfo folder ? Files(folder, "*", Within).ToList() : new() { Describe((FileInfo)entry) };
-                        if (files.All(f => f.Changed <= limit))
+                        var files = new List<CleanFile>();
+                        bool quiet = true;
+                        foreach (var file in entry is DirectoryInfo folder ? Files(folder, "*", Within) : new[] { Describe((FileInfo)entry) })
+                        {
+                            ct.ThrowIfCancellationRequested();
+                            files.Add(file);
+                            if (!(quiet = file.Changed <= limit))
+                                break;   // One is enough: the rest of a big folder in use isn't even looked at.
+                        }
+                        if (quiet)
                             found.AddRange(files);
                     }
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }   // Its program is working on it: it stays.

@@ -1,3 +1,7 @@
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+
 namespace BloxCode.Core;
 
 public sealed class SpaceFolder(string name, SpaceFolder? parent)
@@ -28,9 +32,11 @@ public sealed class Space
         var top = new PriorityQueue<CleanFile, long>();
         var space = new Space { Root = new SpaceFolder(root, null) };
         long bytes = 0;
-        var how = new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = false };
+        var buffer = new byte[16 << 10];
+        // Windows keeps thousands of its files under two names each, in its own folder and in WinSxS: they take their space once.
+        var seen = HasFileNumbers(root) ? new HashSet<long>() : null;
 
-        void Look(DirectoryInfo folder, SpaceFolder node)
+        void Look(string path, SpaceFolder node)
         {
             ct.ThrowIfCancellationRequested();
             // Folders nested by the thousand, as a backup gone wrong leaves: better to miss them than to fall.
@@ -39,40 +45,38 @@ public sealed class Space
                 space.Skipped++;
                 return;
             }
-            List<DirectoryInfo> inside = new();
+            var inside = new List<string>();
             try
             {
-                foreach (var entry in folder.EnumerateFileSystemInfos("*", how))
+                foreach (var entry in Entries(path, buffer))
                 {
-                    if (entry.Attributes.HasFlag(FileAttributes.ReparsePoint) && entry is DirectoryInfo)
-                        continue;   // A link: what is behind it is counted where it is, if it is here at all.
-                    if (entry is DirectoryInfo next)
+                    // A link: what is behind it is counted where it is, if it is here at all. OneDrive's folders are marked too, and are no links.
+                    if (entry.IsFolder)
                     {
-                        inside.Add(next);
+                        if (!entry.IsLink)
+                            inside.Add(entry.Name);
                         continue;
                     }
-                    var file = (FileInfo)entry;
                     // In OneDrive only: it shows a size and takes nothing here. (OFFLINE, RECALL_ON_DATA_ACCESS)
-                    if (((int)file.Attributes & 0x401000) != 0)
+                    if ((entry.Attributes & 0x401000) != 0 || (entry.Size >= Twice && entry.Number != 0 && seen?.Add(entry.Number) == false))
                         continue;
-                    long size = file.Length;
-                    node.Loose += size;
-                    bytes += size;
+                    node.Loose += entry.Size;
+                    bytes += entry.Size;
                     if (++space.Files % 2000 == 0)
                         progress?.Report((space.Files, bytes));
-                    if (size < Worth || (top.Count == Keep && top.TryPeek(out _, out long least) && size <= least))
+                    if (entry.Size < Worth || (top.Count == Keep && top.TryPeek(out _, out long least) && entry.Size <= least))
                         continue;
-                    top.Enqueue(new CleanFile(file.FullName, size, file.LastWriteTimeUtc), size);
+                    top.Enqueue(new CleanFile(Path.Combine(path, entry.Name), entry.Size, DateTime.FromFileTimeUtc(entry.Written)), entry.Size);
                     if (top.Count > Keep)
                         top.Dequeue();
                 }
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) { space.Skipped++; }
+            catch (Win32Exception) { space.Skipped++; }
             node.Size = node.Loose;
-            foreach (var next in inside)
+            foreach (string name in inside)
             {
-                var child = new SpaceFolder(next.Name, node);
-                Look(next, child);
+                var child = new SpaceFolder(name, node);
+                Look(Path.Combine(path, name), child);
                 node.Size += child.Size;
                 if (child.Size >= Worth)
                     node.Folders.Add(child);
@@ -80,11 +84,73 @@ public sealed class Space
             node.Folders.Sort((a, b) => b.Size.CompareTo(a.Size));
         }
 
-        Look(new DirectoryInfo(root), space.Root);
+        Look(root, space.Root);
         space.Biggest.AddRange(top.UnorderedItems.OrderByDescending(i => i.Priority).Select(i => i.Element));
         progress?.Report((space.Files, bytes));
         return space;
     }
+
+    private const long Twice = 16 << 10;   // Smaller ones counted twice change nothing, and remembering them all takes memory.
+
+    private static bool HasFileNumbers(string root)
+    {
+        try { return new DriveInfo(Path.GetPathRoot(root)!).DriveFormat == "NTFS"; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { return false; }
+    }
+
+    // ---- What is in a folder ---------------------------------------------------------------------
+    // Asked of Windows directly: .NET doesn't tell a link from a folder of OneDrive, nor which file it is that has two names.
+
+    private readonly record struct Entry(string Name, uint Attributes, uint Tag, long Size, long Written, long Number)
+    {
+        public bool IsFolder => (Attributes & 0x10) != 0;
+        /// <summary>To another place (the "name surrogate" bit): a junction, a symbolic link, a drive inside a folder.</summary>
+        public bool IsLink => (Attributes & 0x400) != 0 && (Tag & 0x20000000) != 0;
+    }
+
+    private static List<Entry> Entries(string folder, byte[] buffer)
+    {
+        using var handle = CreateFile(@"\\?\" + folder, 1, 7, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero);   // FILE_LIST_DIRECTORY, everyone may go on using it, FILE_FLAG_BACKUP_SEMANTICS
+        if (handle.IsInvalid)
+            throw new Win32Exception();
+        var found = new List<Entry>();
+        int kind = 19, name = 88;   // FileIdExtdDirectoryInfo
+        while (true)
+        {
+            if (!GetFileInformationByHandleEx(handle, kind, buffer, buffer.Length))
+            {
+                int error = Marshal.GetLastWin32Error();
+                if (error is 18 or 2)   // No more, or nothing at all, not even itself: an empty drive.
+                    return found;
+                if (kind != 19 || found.Count > 0)
+                    throw new Win32Exception(error);
+                (kind, name) = (14, 68);   // FileFullDirectoryInfo: a kind of disk that doesn't number its files.
+                continue;
+            }
+            for (int at = 0; ; )
+            {
+                var entry = buffer.AsSpan(at);
+                var text = MemoryMarshal.Cast<byte, char>(entry.Slice(name, BitConverter.ToInt32(entry[60..])));
+                if (text is not ("." or ".."))
+                {
+                    uint attributes = BitConverter.ToUInt32(entry[56..]);
+                    long size = BitConverter.ToInt64(entry[40..]);
+                    if ((attributes & 0xA00) != 0)   // Compressed, or with holes: what it really takes.
+                        size = Math.Min(size, BitConverter.ToInt64(entry[48..]));
+                    found.Add(new Entry(text.ToString(), attributes, BitConverter.ToUInt32(entry[(kind == 19 ? 68 : 64)..]), size, BitConverter.ToInt64(entry[24..]), kind == 19 ? BitConverter.ToInt64(entry[72..]) : 0));
+                }
+                int next = BitConverter.ToInt32(entry);
+                if (next == 0)
+                    break;
+                at += next;
+            }
+        }
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, EntryPoint = "CreateFileW")]
+    private static extern SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr security, uint creation, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetFileInformationByHandleEx(SafeFileHandle folder, int kind, byte[] buffer, int size);
 
     /// <summary>What a well-known file or folder is, in English; null for the others.</summary>
     public static string? Explain(string path)
