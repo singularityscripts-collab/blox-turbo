@@ -65,8 +65,18 @@ public partial class MainWindow : Window
         (next.Left, next.Top, next.Width, next.Height) = (place.Left, place.Top, place.Width, place.Height);
         next.WindowState = WindowState;
         Application.Current.MainWindow = next;
+        // This one stays under it until there is something to see there: no gap between the two. It no longer answers.
+        IsHitTestVisible = false;
+        PreviewKeyDown += (_, e) => e.Handled = true;
+        void Leave(Window drawn)
+        {
+            if (drawn != next)
+                return;
+            ThemeManager.Drawn -= Leave;
+            Close();
+        }
+        ThemeManager.Drawn += Leave;
         next.Show();
-        Close();
     }
 
     /// <summary>Ctrl+1 to Ctrl+9 open the pages in the menu's order.</summary>

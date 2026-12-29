@@ -10,7 +10,7 @@
                     <Button x:Name="PlayButton" Style="{StaticResource Button.Main}" Content="Get the PC ready" Click="OnPlay" />
                 </ui:Section.Actions>
                 <StackPanel>
-                    <TextBlock x:Name="PlayText" Style="{StaticResource Text.Muted}" TextWrapping="Wrap" Margin="0,8,0,0" Visibility="Collapsed" />
+                    <TextBlock x:Name="PlayText" Style="{StaticResource Text.Body}" TextWrapping="Wrap" Margin="0,8,0,0" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite" />
                     <ui:RowsPanel>
                         <ui:SettingRow x:Name="PowerRow" Title="More speed" Description="The fastest power mode while you play. It isn't used on battery.">
                             <ui:SettingRow.Actions><CheckBox x:Name="PlayPower" Style="{StaticResource Toggle}" Checked="OnToggle" Unchecked="OnToggle" /></ui:SettingRow.Actions>
@@ -19,7 +19,7 @@
                             <ui:SettingRow.Actions><CheckBox x:Name="Reopen" Style="{StaticResource Toggle}" Checked="OnToggle" Unchecked="OnToggle" /></ui:SettingRow.Actions>
                         </ui:SettingRow>
                     </ui:RowsPanel>
-                    <TextBlock Text="The programs that are open" Style="{StaticResource Text.Group}" Margin="0,16,0,4" />
+                    <TextBlock Text="The programs that are open" x:Name="ListTitle" Style="{StaticResource Text.Group}" Margin="0,16,0,4" />
                     <TextBlock Text="The ones that step back go on working, only after the game. Closing is like clicking their X: save your things first." Style="{StaticResource Text.Muted}" TextWrapping="Wrap" />
                     <StackPanel x:Name="ProgramList" Margin="0,6,0,0" />
                 </StackPanel>

@@ -119,6 +119,19 @@ public sealed class FakePc : IOptimizerSystem
     public void RemoveEmptyGpuPreferencesKey() => throw new NotSupportedException();
 }
 
+/// <summary>A laptop that keeps one power mode for the plug and one for the battery, as Windows 11 does.</summary>
+public sealed class FakeModes(FakePc pc) : IPowerModes
+{
+    public Guid Plug, Battery;
+    public Guid? Mode(bool plugged) => plugged ? Plug : Battery;
+    public bool SetMode(bool plugged, Guid mode)
+    {
+        pc.BeforeChange?.Invoke();
+        if (plugged) Plug = mode; else Battery = mode;
+        return true;
+    }
+}
+
 /// <summary>A registry kept in a file of its own (RegLoadAppKey): real registry behaviour, never the user's registry.</summary>
 public static class PrivateRegistry
 {

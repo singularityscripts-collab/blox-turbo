@@ -16,6 +16,9 @@ public partial class App : Application
     private static Mutex? _only;
     private bool _reporting;
 
+    /// <summary>What the app does before looking for updates: undoing what a crash left behind can't wait for the internet.</summary>
+    public static Action? First { get; set; }
+
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
@@ -93,6 +96,8 @@ public partial class App : Application
             return;
         }
 
+        First?.Invoke();
+
         if (!Has("-noupdate") && Store.Settings.AutoUpdate && Paths.IsRunningInstalled && Updater.IsConfigured)
         {
             try
@@ -121,14 +126,22 @@ public partial class App : Application
     private static void FocusOther()
     {
         using var me = System.Diagnostics.Process.GetCurrentProcess();
+        // By its title: the biggest window of the process may be another one of the app's.
+        var main = FindWindow(null, AppInfo.Name);
         foreach (var other in System.Diagnostics.Process.GetProcessesByName(me.ProcessName))
             using (other)
-                if (other.Id != me.Id && other.MainWindowHandle != IntPtr.Zero)
-                {
-                    ShowWindow(other.MainWindowHandle, 9);   // SW_RESTORE
-                    SetForegroundWindow(other.MainWindowHandle);
-                    return;
-                }
+            {
+                if (other.Id == me.Id)
+                    continue;
+                _ = GetWindowThreadProcessId(main, out int owner);
+                var window = owner == other.Id ? main : other.MainWindowHandle;
+                if (window == IntPtr.Zero)
+                    continue;
+                if (IsIconic(window))
+                    ShowWindow(window, 9);   // SW_RESTORE; one that fills the screen stays so.
+                SetForegroundWindow(window);
+                return;
+            }
     }
 
     private static HttpClient CreateHttpClient()
@@ -153,5 +166,8 @@ public partial class App : Application
     }
 
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindow(string? kind, string title);
+    [DllImport("user32.dll")] private static extern int GetWindowThreadProcessId(IntPtr window, out int pid);
+    [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr window);
     [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr window, int how);
 }

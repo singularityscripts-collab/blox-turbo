@@ -10,8 +10,13 @@ public partial class HomePage : UserControl
     private static readonly TimeSpan MeasureFor = TimeSpan.FromSeconds(10);
     private readonly MainWindow _window;
     private readonly bool _ready;
-    private List<OpenProgram> _programs = new();
+    private List<OpenProgram>? _programs;   // The ones on the list; null until it is made.
+    private DateTime _listedAt;
     private static PcFacts? _facts;   // Kept between visits: looking takes two seconds.
+    private static bool _measuring;   // Whatever page is open meanwhile.
+
+    /// <summary>How the play mode is going, or how it ended; made when shown, as the language may change.</summary>
+    internal static Func<string>? News { get; set; }
 
     public HomePage(MainWindow window)
     {
@@ -20,13 +25,29 @@ public partial class HomePage : UserControl
         Localizer.Apply(this);
         (PlayPower.IsChecked, Reopen.IsChecked) = (Turbo.Data.PlayPower, Turbo.Data.Reopen);
         PowerRow.Visibility = Power.Best() is null ? Visibility.Collapsed : Visibility.Visible;
+        ProgramList.Children.Add(Ui.Note(L.T("Looking…")));
         ShowPlaying();
         ShowReadings();
         // The mode may end while the page is open, or have ended while another one was.
         EventHandler changed = (_, _) => Dispatcher.BeginInvoke(ShowPlaying);
-        PlayTimer.Changed += changed;
-        Unloaded += (_, _) => PlayTimer.Changed -= changed;
-        Loaded += async (_, _) => await LookAsync();
+        // Programs may have opened or closed while the person was away: only the ones on the list are touched.
+        EventHandler back = async (_, _) =>
+        {
+            if (DateTime.UtcNow - _listedAt > TimeSpan.FromSeconds(15) && PlayButton.IsEnabled && CheckButton.IsEnabled && !PlayMode.IsOn)
+                await ListAsync();
+        };
+        Loaded += async (_, _) =>
+        {
+            PlayTimer.Changed += changed;
+            window.Activated += back;
+            await LookAsync();
+        };
+        Unloaded += (_, _) =>
+        {
+            PlayTimer.Changed -= changed;
+            window.Activated -= back;
+        };
+        MeasureButton.IsEnabled = !_measuring;
         if (_facts is not null)
             ShowFindings(_facts);
         _ready = true;
@@ -37,8 +58,7 @@ public partial class HomePage : UserControl
         CheckButton.IsEnabled = false;
         try
         {
-            _programs = (await Programs.OpenAsync(TimeSpan.FromMilliseconds(300))).Where(p => p.HasWindow).ToList();
-            ShowPrograms();
+            await ListAsync();
             _facts = await Checkup.LookAsync();
             ShowFindings(_facts);
         }
@@ -54,16 +74,38 @@ public partial class HomePage : UserControl
 
     // ---- Playing ---------------------------------------------------------------------------------
 
-    private void ShowPrograms()
+    /// <summary>Lists the programs with a window. The list stays as it is when there is nothing new on it.</summary>
+    private async Task ListAsync()
+    {
+        try
+        {
+            _listedAt = DateTime.UtcNow;
+            var found = (await Programs.OpenAsync(TimeSpan.FromMilliseconds(100))).Where(p => p.HasWindow).ToList();
+            bool same = _programs is not null && _programs.Select(p => p.Path).ToHashSet().SetEquals(found.Select(p => p.Path));
+            _programs = found;
+            if (!same)
+                ShowPrograms(found);
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("HomePage::List", ex);
+            _programs ??= new();   // Then none of them is touched.
+        }
+        ShowPlaying();
+    }
+
+    private void ShowPrograms(List<OpenProgram> programs)
     {
         ProgramList.Children.Clear();
-        foreach (var program in _programs)
+        foreach (var program in programs)
         {
             var roles = new Flow { VerticalAlignment = VerticalAlignment.Center };
             SettingsPage.Choices(roles, "role", PlayMode.RoleOf(program.Path), new[] { (PlayRole.StepBack, L.T("Step back")), (PlayRole.Leave, L.T("Leave it")), (PlayRole.Close, L.T("Close")) }, role => PlayMode.SetRole(program.Path, role));
+            foreach (var choice in roles.Children.OfType<RadioButton>())   // Heard one by one, "Close" doesn't say what.
+                System.Windows.Automation.AutomationProperties.SetName(choice, $"{program.Name}: {choice.Content}");
             ProgramList.Children.Add(Ui.Line(program.Name, Ui.Size(program.Memory), roles));
         }
-        if (_programs.Count == 0)
+        if (programs.Count == 0)
             ProgramList.Children.Add(Ui.Note(L.T("No other program with a window is open.")));
     }
 
@@ -71,49 +113,70 @@ public partial class HomePage : UserControl
     {
         bool on = PlayMode.IsOn;
         PlayButton.Content = on ? L.T("I'm done playing") : L.T("Get the PC ready");
-        if (!on)
-            PlayText.Visibility = Visibility.Collapsed;
+        PlayButton.IsEnabled = on || _programs is not null;   // Nothing is touched before the person can see it on the list.
+        PlayText.Text = News?.Invoke() ?? "";
+        PlayText.Visibility = PlayText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         ProgramList.IsEnabled = !on;
         _window.RefreshStatus();
     }
 
     private async void OnPlay(object sender, RoutedEventArgs e)
     {
-        PlayButton.IsEnabled = false;
+        PlayButton.IsEnabled = ProgramList.IsEnabled = false;
         try
         {
             if (PlayMode.IsOn)
             {
-                PlayMode.Stop();
                 PlayTimer.Stop();
-                ShowPlaying();
+                await Task.Run(() => PlayMode.Stop());
+                News = () => L.T("Everything is back to how it was.");
+                await ListAsync();
                 return;
             }
-            // Only the ones on the list: nothing is touched that the person didn't see.
-            _programs = (await Programs.OpenAsync(TimeSpan.FromMilliseconds(100))).Where(p => p.HasWindow).ToList();
-            var (back, closed, power) = await PlayMode.StartAsync(_programs);
-            PlayTimer.Start();
-            ShowPlaying();
-            var did = new List<string>();
-            if (power)
-                did.Add(L.T("the PC is at full speed"));
-            if (back > 0)
-                did.Add(back == 1 ? L.T("1 program stepped back") : L.F($"{back} programs stepped back"));
-            if (closed > 0)
-                did.Add(closed == 1 ? L.T("1 program closed") : L.F($"{closed} programs closed"));
-            PlayText.Text = (did.Count > 0 ? L.F($"Ready: {string.Join(", ", did)}.") : L.T("Ready. There was little to change.")) + " " + L.T("Open Roblox and leave this window minimized: when you close the game, it all goes back.");
+            PlayText.Text = L.T("Getting it ready…");
             PlayText.Visibility = Visibility.Visible;
-            _programs = _programs.Where(Programs.StillOpen).ToList();
-            ShowPrograms();
+            // Only the ones on the list: nothing is touched that the person didn't see.
+            var seen = (_programs ?? new()).Select(p => p.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var did = await Task.Run(async () => await PlayMode.StartAsync((await Programs.OpenAsync(TimeSpan.FromMilliseconds(100))).Where(p => p.HasWindow && seen.Contains(p.Path)).ToList()));
+            if (!PlayMode.IsOn)   // Stopped meanwhile.
+                return;
+            bool plug = !did.Power && Turbo.Pc.OnBattery && Turbo.Data.Playing is { } play && (play.PowerWaits || play.PowerOurs is not null);
+            News = () => Tell(did, plug);
+            PlayTimer.Start();
+            await ListAsync();
         }
-        finally { PlayButton.IsEnabled = true; }
+        catch (Exception ex)
+        {
+            Logger.Error("HomePage::Play", ex);
+            await Task.Run(() => PlayMode.Stop());
+            News = () => L.T("Windows didn't answer. Try again.");
+        }
+        finally { ShowPlaying(); }
+    }
+
+    private static string Tell(PlayStart start, bool plug)
+    {
+        var did = new List<string>();
+        if (start.Power)
+            did.Add(L.T("the PC is at full speed"));
+        if (start.SteppedBack > 0)
+            did.Add(start.SteppedBack == 1 ? L.T("1 program stepped back") : L.F($"{start.SteppedBack} programs stepped back"));
+        if (start.Closed > 0)
+            did.Add(start.Closed == 1 ? L.T("1 program closed") : L.F($"{start.Closed} programs closed"));
+        string text = did.Count > 0 ? L.F($"Ready: {string.Join(", ", did)}.") : L.T("Ready. There was little to change.");
+        if (start.StillOpen.Count > 0)
+            text += " " + L.F($"Still open: {string.Join(", ", start.StillOpen)}. Look there, it may be asking you something.");
+        if (plug)
+            text += " " + L.T("Plug the laptop in to have full speed.");
+        return text + " " + L.T("Open Roblox and leave this window minimized: when you close the game, it all goes back.");
     }
 
     private void OnToggle(object sender, RoutedEventArgs e)
     {
         if (!_ready)
             return;
-        (Turbo.Data.PlayPower, Turbo.Data.Reopen) = (PlayPower.IsChecked == true, Reopen.IsChecked == true);
+        lock (Turbo.Gate)
+            (Turbo.Data.PlayPower, Turbo.Data.Reopen) = (PlayPower.IsChecked == true, Reopen.IsChecked == true);
         Turbo.Save();
     }
 
@@ -143,6 +206,7 @@ public partial class HomePage : UserControl
     private async void OnMeasure(object sender, RoutedEventArgs e)
     {
         MeasureButton.IsEnabled = false;
+        _measuring = true;
         try
         {
             var owners = Turbo.Pc.WindowOwners();
@@ -160,17 +224,20 @@ public partial class HomePage : UserControl
             IntPtr game;
             using (var process = System.Diagnostics.Process.GetProcessById(player.Pid))
                 game = process.MainWindowHandle;
-            var times = await FrameMeter.MeasureAsync(game, MeasureFor);
+            var times = game == IntPtr.Zero ? new() : await FrameMeter.MeasureAsync(game, MeasureFor);
             if (times is null)
                 MeasureSection.Description = L.T("This Windows doesn't let other programs count frames. It needs Windows 10 version 1903 or newer.");
             else if (FrameStats.From(times) is not { } result)
                 MeasureSection.Description = L.T("Almost no frames appeared. Was the game minimized, or closed? Try again with it on the screen.");
             else
             {
-                Turbo.Data.Readings.Insert(0, new FrameReading { At = DateTime.Now, Fps = result.Fps, LowFps = result.LowFps, Setup = PlayMode.IsOn ? "play" : "" });
-                if (Turbo.Data.Readings.Count > FrameStats.Keep)
-                    Turbo.Data.Readings.RemoveRange(FrameStats.Keep, Turbo.Data.Readings.Count - FrameStats.Keep);
-                Turbo.Save();
+                lock (Turbo.Gate)
+                {
+                    Turbo.Data.Readings.Insert(0, new FrameReading { At = DateTime.Now, Fps = result.Fps, LowFps = result.LowFps, Setup = PlayMode.IsOn ? "play" : "" });
+                    if (Turbo.Data.Readings.Count > FrameStats.Keep)
+                        Turbo.Data.Readings.RemoveRange(FrameStats.Keep, Turbo.Data.Readings.Count - FrameStats.Keep);
+                    Turbo.Save();
+                }
                 MeasureSection.Description = Turbo.Pc.CurrentDisplayMode() is { } screen && result.Fps >= screen.Hz * 0.97
                     ? L.F($"{result.Fps:0} FPS. That is all your screen can show ({screen.Hz} Hz), so the game may be doing even better.")
                     : L.F($"{result.Fps:0} FPS. The slowest moments were at {result.LowFps:0}.");
@@ -181,12 +248,28 @@ public partial class HomePage : UserControl
         {
             MeasureSection.Description = L.T("The game closed before the end.");
         }
-        finally { MeasureButton.IsEnabled = true; }
+        catch (Exception ex)
+        {
+            Logger.Error("HomePage::Measure", ex);
+            MeasureSection.Description = L.T("Windows didn't answer. Try again.");
+        }
+        finally
+        {
+            _measuring = false;
+            MeasureButton.IsEnabled = true;
+        }
     }
 
     private void ShowReadings()
     {
         Readings.Children.Clear();
+        if (Checkup.Gain(Turbo.Data.Readings) is { } gain)
+            Readings.Children.Add(Ui.Note(gain switch
+            {
+                >= 2 => L.F($"With the PC ready the game ran {gain:0} FPS faster than without."),
+                <= -2 => L.F($"With the PC ready the game ran {-gain:0} FPS slower than without. Measure again: another place in the game changes it a lot."),
+                _ => L.T("With the PC ready or not, the game ran about the same."),
+            }));
         foreach (var reading in Turbo.Data.Readings)
             Readings.Children.Add(Ui.Line(L.F($"{reading.Fps:0} FPS"),
                 $"{reading.At:g}" + (reading.Setup == "play" ? ", " + L.T("with the PC ready") : "") + ", " + L.F($"slowest moments {reading.LowFps:0}")));
@@ -207,9 +290,12 @@ public static class PlayTimer
         _busy = true;
         try
         {
-            if (await Task.Run(() => PlayMode.Tick(DateTime.UtcNow)))
+            if (!PlayMode.IsOn)
+                Timer.Stop();
+            else if (await Task.Run(() => PlayMode.Tick(DateTime.UtcNow)))
             {
                 Timer.Stop();
+                HomePage.News = () => L.T("The game closed, and everything is back to how it was.");
                 Changed?.Invoke(null, EventArgs.Empty);
             }
         }

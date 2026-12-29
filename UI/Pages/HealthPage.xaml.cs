@@ -6,8 +6,9 @@ namespace BloxCode.UI.Pages;
 
 public partial class HealthPage : UserControl
 {
-    private readonly CancellationTokenSource _gone = new();
-    private static HealthReport? _last;   // Asking takes some seconds.
+    private CancellationTokenSource _gone = new();
+    private static HealthReport? _last;   // Asking takes some seconds, and makes a slow PC work.
+    private static DateTime _askedAt;
 
     public HealthPage(MainWindow window)
     {
@@ -17,7 +18,14 @@ public partial class HealthPage : UserControl
             Show(_last);
         Loaded += async (_, _) =>
         {
-            try { Show(_last = await Health.ReadAsync(_gone.Token)); }
+            if (_last is not null && DateTime.UtcNow - _askedAt < TimeSpan.FromMinutes(2))
+                return;
+            _gone = new();
+            try
+            {
+                Show(_last = await Health.ReadAsync(_gone.Token));
+                _askedAt = DateTime.UtcNow;
+            }
             catch (OperationCanceledException) { }
             catch (Exception ex)
             {

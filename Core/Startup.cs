@@ -21,12 +21,23 @@ public static class Startup
         {
             Read(Registry.LocalMachine, Run, null, items);
             Read(Registry.LocalMachine, @"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run", null, items);
-            string folder = Environment.GetFolderPath(Environment.SpecialFolder.Startup);
-            if (Directory.Exists(folder))
-                foreach (string file in Directory.EnumerateFiles(folder).Where(f => !Path.GetFileName(f).Equals("desktop.ini", StringComparison.OrdinalIgnoreCase)))
-                    items.Add(new StartupItem(Path.GetFileNameWithoutExtension(file), file, Approved + "StartupFolder", Path.GetFileName(file), IsOn(Turbo.User, Approved + "StartupFolder", Path.GetFileName(file))));
+            Read(Environment.GetFolderPath(Environment.SpecialFolder.Startup), Turbo.User, Approved + "StartupFolder", items);
+            Read(Environment.GetFolderPath(Environment.SpecialFolder.CommonStartup), Registry.LocalMachine, null, items);
         }
         return items.OrderBy(i => i.Approval is null).ThenBy(i => i.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+    }
+
+    /// <summary>The shortcuts in one of Windows' two startup folders: this person's, or everyone's.</summary>
+    private static void Read(string folder, RegistryKey root, string? approval, List<StartupItem> items)
+    {
+        try
+        {
+            if (folder.Length == 0 || !Directory.Exists(folder))
+                return;
+            foreach (string name in Directory.EnumerateFiles(folder).Select(f => Path.GetFileName(f)).Where(n => !n.Equals("desktop.ini", StringComparison.OrdinalIgnoreCase)))
+                items.Add(new StartupItem(Path.GetFileNameWithoutExtension(name), Path.Combine(folder, name), approval, name, IsOn(root, Approved + "StartupFolder", name)));
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException or IOException) { Logger.Warn("Startup::Read", ex.Message); }
     }
 
     private static void Read(RegistryKey root, string path, string? approval, List<StartupItem> items)
@@ -50,7 +61,10 @@ public static class Startup
     }
 
     /// <summary>The program's own name when its file can be read: "RobloxPlayerBeta" says less than "Roblox Game Client".</summary>
-    private static string Friendly(string name, string command) => FileOf(command) is { } file && File.Exists(file) ? Programs.FriendlyName(file) : name;
+    private static string Friendly(string name, string command) => FileOf(command) is { } file && !OpensOthers.Contains(Path.GetFileNameWithoutExtension(file)) && File.Exists(file) ? Programs.FriendlyName(file) : name;
+
+    // These only open something else: "Windows host process" or "Update" says less than the entry's own name.
+    private static readonly HashSet<string> OpensOthers = new(StringComparer.OrdinalIgnoreCase) { "rundll32", "cmd", "conhost", "powershell", "pwsh", "wscript", "cscript", "mshta", "msiexec", "explorer", "java", "javaw", "update" };
 
     /// <summary>The program in a command line, quoted or not.</summary>
     public static string? FileOf(string command)
@@ -66,6 +80,7 @@ public static class Startup
     {
         if (item.Approval is null)
             return false;
+        lock (Turbo.Gate)
         try
         {
             using var key = Turbo.User.CreateSubKey(item.Approval);
@@ -78,7 +93,7 @@ public static class Startup
             state[0] = on ? (byte)2 : (byte)3;
             if (!on)
                 BitConverter.TryWriteBytes(state.AsSpan(4), DateTime.UtcNow.ToFileTimeUtc());
-            bool back = on == (original.Before is null || (Convert.FromHexString(original.Before)[0] & 1) == 0);
+            bool back = on == (original.Before is not { Length: > 0 } before || (Convert.FromHexString(before)[0] & 1) == 0);
             original.Ours = back ? original.Before : Convert.ToHexString(state);
             originals[item.Key] = original;
             if (!Turbo.Save())
@@ -109,16 +124,26 @@ public static class Startup
 
     public static void UndoAll()
     {
-        foreach (var (id, original) in Turbo.Data.Originals.Where(o => o.Key.StartsWith("startup:")).ToList())
+        lock (Turbo.Gate)
         {
-            if (id["startup:".Length..].Split('|', 2) is not [var path, var name] || !path.StartsWith(Approved, StringComparison.OrdinalIgnoreCase))
-                continue;
-            using var key = Turbo.User.CreateSubKey(path);
-            string? now = key.GetValue(name) is byte[] bytes ? Convert.ToHexString(bytes) : null;
-            if (now == original.Ours)
-                Put(key, name, original.Before);
-            Turbo.Data.Originals.Remove(id);
+            foreach (var (id, original) in Turbo.Data.Originals.Where(o => o.Key.StartsWith("startup:")).ToList())
+            {
+                if (id["startup:".Length..].Split('|', 2) is not [var path, var name] || !path.StartsWith(Approved, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                try
+                {
+                    using var key = Turbo.User.CreateSubKey(path);
+                    string? now = key.GetValue(name) is byte[] bytes ? Convert.ToHexString(bytes) : null;
+                    if (now == original.Ours)
+                        Put(key, name, original.Before);
+                    Turbo.Data.Originals.Remove(id);
+                }
+                catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException or IOException or FormatException)
+                {
+                    Logger.Warn("Startup::UndoAll", $"{name}: {ex.Message}");   // It stays written down, and the others go on.
+                }
+            }
+            Turbo.Save();
         }
-        Turbo.Save();
     }
 }

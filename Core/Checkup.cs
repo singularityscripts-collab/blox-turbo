@@ -36,12 +36,12 @@ public static class Checkup
         static string Gb(long bytes) => $"{bytes / 1073741824.0:0.#} GB";
 
         if (pc.BatterySaver)
-            Add("saver", true, L.T("Battery saver is on"), L.T("It makes the PC slower on purpose. Plug it in, or turn the saver off to play."), link: "ms-settings:batterysaver");
+            Add("saver", true, L.T("Battery saver is on"), pc.OnBattery ? L.T("It makes the PC slower on purpose. Plug it in, or turn the saver off to play.") : L.T("It makes the PC slower on purpose. Turn it off to play."), link: "ms-settings:batterysaver");
         else if (pc.OnBattery)
             Add("battery", true, L.T("Running on battery"), L.T("Most laptops go slower like this. Plug it in to play."));
         if (pc.PowerSaverPlan)
             Add("plan", true, L.T("Windows is saving power"), L.T("The power saver plan holds the processor back."), page: "Windows");
-        if (pc.CpuLimit is < 0.75 && !pc.OnBattery)
+        if (pc.CpuLimit is < 0.75 && pc is { OnBattery: false, BatterySaver: false, PowerSaverPlan: false })   // Those hold it back too, and were said already.
             Add("limit", true, L.F($"The processor is held at {pc.CpuLimit * 100:0}% of its speed"), L.T("It is usually heat. Clean the fans and keep the laptop on a hard surface."), page: "Health");
         if (pc.DiskFree is { } free && pc.DiskTotal is > 0 and var size)
         {
@@ -71,6 +71,10 @@ public static class Checkup
             Add("recording", false, L.T("Windows is recording your games all the time"), L.T("It costs performance even if you never use the video."), page: "Windows");
         return found.OrderByDescending(f => f.Important).ToList();
     }
+
+    /// <summary>How many more frames the last measurement with the PC ready had than the last one without; null until there are both.</summary>
+    public static double? Gain(IReadOnlyList<FrameReading> readings) =>
+        readings.FirstOrDefault(r => r.Setup == "play") is { } ready && readings.FirstOrDefault(r => r.Setup != "play") is { } before ? ready.Fps - before.Fps : null;
 
     public static async Task<PcFacts> LookAsync()
     {

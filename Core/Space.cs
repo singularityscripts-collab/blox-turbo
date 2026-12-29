@@ -15,7 +15,7 @@ public sealed class SpaceFolder(string name, SpaceFolder? parent)
 public sealed class Space
 {
     public const long Worth = 20L << 20;   // Folders under this aren't kept: hundreds of thousands of them say nothing.
-    private const int Keep = 60;
+    private const int Keep = 5000;   // Enough for the biggest ones of any folder inside to be among them.
 
     public SpaceFolder Root { get; private init; } = null!;
     public List<CleanFile> Biggest { get; private init; } = new();
@@ -33,6 +33,12 @@ public sealed class Space
         void Look(DirectoryInfo folder, SpaceFolder node)
         {
             ct.ThrowIfCancellationRequested();
+            // Folders nested by the thousand, as a backup gone wrong leaves: better to miss them than to fall.
+            if (!System.Runtime.CompilerServices.RuntimeHelpers.TryEnsureSufficientExecutionStack())
+            {
+                space.Skipped++;
+                return;
+            }
             List<DirectoryInfo> inside = new();
             try
             {

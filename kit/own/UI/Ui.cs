@@ -56,11 +56,13 @@ public static class Ui
         {
             if (back)
                 return;
-            if (turn(now))
-                return;
-            back = true;
-            box.IsChecked = !now;
-            back = false;
+            bool done = false;
+            try { done = turn(now); }
+            finally
+            {
+                if (!done)
+                    (back, box.IsChecked, back) = (true, !now, false);
+            }
         }
         box.Checked += (_, _) => Changed(true);
         box.Unchecked += (_, _) => Changed(false);

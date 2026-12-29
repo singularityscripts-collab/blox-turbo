@@ -21,11 +21,11 @@ public static class AppPages
     {
         Turbo.Load();
         Installer.BeforeUninstall = UndoEverything;
+        App.First = () => PlayMode.Stop(reopen: false);   // Left on by a crash or a power cut.
     }
 
     public static bool Handle(string[] args)
     {
-        PlayMode.Stop(reopen: false);   // Left on by a crash or a power cut.
         bool leaving = false;
         System.Windows.Application.Current.SessionEnding += (_, _) => leaving = true;
         System.Windows.Application.Current.Exit += (_, _) => PlayMode.Stop(reopen: !leaving);
@@ -34,6 +34,7 @@ public static class AppPages
 
     public static void UndoEverything()
     {
+        Turbo.Load();   // Another window of it may have closed just now, and given back part of it.
         PlayMode.Stop();
         Tweak.UndoAll();
         Startup.UndoAll();

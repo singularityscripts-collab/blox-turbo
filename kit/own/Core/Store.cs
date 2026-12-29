@@ -54,7 +54,7 @@ public static class Store
     {
         if (!File.Exists(file))
             return;
-        var theirs = Read<Settings>(file);
+        var theirs = Read<Settings>(file, keepDamaged: false);
         theirs.FrameBackdrop = WindowBackdrop.Off;
         theirs.AutoUpdate = true;   // A choice about Blox Code, not about this app.
         Settings = theirs;
@@ -64,18 +64,19 @@ public static class Store
     public static bool SaveState() => Write(Paths.StateFile, State);
 
     /// <summary>A file of the app; a missing or damaged one is the same as an empty one, and a damaged one is kept aside.</summary>
-    public static T Read<T>(string path) where T : new()
+    public static T Read<T>(string path, bool keepDamaged = true) where T : new()
     {
         lock (Sync)
         {
             try
             {
-                return File.Exists(path) ? JsonSerializer.Deserialize<T>(File.ReadAllText(path), Options) ?? new T() : new T();
+                return File.Exists(path) ? JsonSerializer.Deserialize<T>(ReadPatiently(path), Options) ?? new T() : new T();
             }
             catch (JsonException ex)
             {
                 Logger.Warn("Store::Read", $"{Path.GetFileName(path)}: {ex.Message}");
-                try { File.Copy(path, path + ".damaged", overwrite: true); } catch (Exception copy) when (copy is IOException or UnauthorizedAccessException) { }
+                if (keepDamaged)
+                    try { File.Copy(path, path + ".damaged", overwrite: true); } catch (Exception copy) when (copy is IOException or UnauthorizedAccessException) { }
                 return new T();
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -84,6 +85,14 @@ public static class Store
                 return new T();
             }
         }
+    }
+
+    /// <summary>An antivirus or a backup may hold it for a moment; taken for empty, it would be written over.</summary>
+    private static string ReadPatiently(string path)
+    {
+        for (int tries = 0; ; tries++)
+            try { return File.ReadAllText(path); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && tries < 10) { Thread.Sleep(100); }
     }
 
     /// <summary>Whole or not at all: a power cut never leaves half a file. False when it couldn't be written.</summary>

@@ -7,13 +7,19 @@
             <ui:PageBand Title="Clean" Description="Takes away what programs left behind. You see it all first." />
             <ui:Section x:Name="Main" Title="What can go" Description="Looking…">
                 <ui:Section.Actions>
-                    <Button x:Name="CleanButton" Style="{StaticResource Button.Primary}" Content="Clean" Click="OnClean" IsEnabled="False" />
+                    <StackPanel Orientation="Horizontal">
+                        <Button x:Name="LookButton" Style="{StaticResource Button.Ghost}" Content="Look again" Click="OnLook" />
+                        <Button x:Name="CleanButton" Style="{StaticResource Button.Primary}" Content="Clean" Click="OnClean" IsEnabled="False" Margin="8,0,0,0" />
+                    </StackPanel>
                 </ui:Section.Actions>
                 <StackPanel x:Name="Groups" Margin="0,8,0,0" />
             </ui:Section>
             <ui:Section x:Name="Bin" Title="Recycle Bin">
                 <ui:Section.Actions>
-                    <Button x:Name="BinButton" Style="{StaticResource Button.Secondary}" Content="Empty it" Click="OnBin" />
+                    <StackPanel Orientation="Horizontal">
+                        <Button Style="{StaticResource Button.Ghost}" Content="See what is in it" Click="OnSeeBin" />
+                        <Button x:Name="BinButton" Style="{StaticResource Button.Secondary}" Content="Empty it" Click="OnBin" IsEnabled="False" Margin="8,0,0,0" />
+                    </StackPanel>
                 </ui:Section.Actions>
             </ui:Section>
             <ui:Section Title="Windows' own cleaning" Description="Old updates and the Windows from before an upgrade only go through Windows' settings.">

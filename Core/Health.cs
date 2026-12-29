@@ -45,7 +45,7 @@ public static class Health
             var heats = Many(doc.RootElement, "heat").Where(h => h.ValueKind == JsonValueKind.Number).Select(h => h.GetDouble() / 10 - 273.15).Where(c => c is > 15 and < 115).ToList();
             celsius = heats.Count > 0 ? (int)Math.Round(heats.Max()) : null;
         }
-        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException) { Logger.Warn("Health::Parse", ex.Message); }
+        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or FormatException) { Logger.Warn("Health::Parse", ex.Message); }
         return (disks, celsius);
 
         static IEnumerable<JsonElement> Many(JsonElement root, string name) =>
@@ -61,7 +61,7 @@ public static class Health
         try
         {
             Directory.CreateDirectory(Paths.Cache);
-            await RunAsync("powercfg.exe", new[] { "/batteryreport", "/xml", "/output", file }, ct);
+            await RunAsync(Path.Combine(Environment.SystemDirectory, "powercfg.exe"), new[] { "/batteryreport", "/xml", "/output", file }, ct);
             return File.Exists(file) ? ParseBattery(await File.ReadAllTextAsync(file, ct)) : null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception) { Logger.Warn("Health::Battery", ex.Message); return null; }
@@ -94,6 +94,7 @@ public static class Health
         var info = new ProcessStartInfo(exe) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, StandardOutputEncoding = System.Text.Encoding.UTF8 };
         foreach (string arg in args)
             info.ArgumentList.Add(arg);
+        ct.ThrowIfCancellationRequested();
         using var process = Process.Start(info)!;
         try
         {
@@ -103,7 +104,7 @@ public static class Health
         }
         catch (OperationCanceledException)
         {
-            try { process.Kill(); } catch (InvalidOperationException) { }
+            try { process.Kill(); } catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
             ct.ThrowIfCancellationRequested();
             return "";
         }

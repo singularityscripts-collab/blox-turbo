@@ -16,37 +16,52 @@ public partial class SpacePage : UserControl
         _window = window;
         InitializeComponent();
         Localizer.Apply(this);
-        ShowDrives();
         if (_space is not null)
             Show(_space.Root);
+        Loaded += async (_, _) => await ShowDrivesAsync();
         Unloaded += (_, _) => _search?.Cancel();
     }
 
-    private void ShowDrives()
+    /// <summary>Away from the window: a disk that sleeps, or a card reader, may take seconds to answer. The network's aren't even asked.</summary>
+    private static List<(string Name, long Free, long Size)> ReadDrives()
     {
-        Drives.Children.Clear();
-        foreach (var drive in DriveInfo.GetDrives().Where(d => d is { IsReady: true, DriveType: DriveType.Fixed or DriveType.Removable }))
-        {
-            string name = L.F($"{drive.Name.TrimEnd('\\')} {Ui.Size(drive.AvailableFreeSpace)} free of {Ui.Size(drive.TotalSize)}");
-            Drives.Children.Add(Ui.Button(name, "Button.Secondary", async () => await LookAsync(drive.Name)));
-        }
+        var drives = new List<(string, long, long)>();
+        foreach (var drive in DriveInfo.GetDrives())
+            try
+            {
+                if (drive is { DriveType: DriveType.Fixed or DriveType.Removable, IsReady: true, TotalSize: > 0 })
+                    drives.Add((drive.Name, drive.AvailableFreeSpace, drive.TotalSize));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Logger.Info("SpacePage::Drives", $"{drive.Name} {ex.Message}"); }   // Locked, or just taken out.
+        return drives;
     }
 
-    private async Task LookAsync(string root)
+    private async Task ShowDrivesAsync()
+    {
+        var drives = await Task.Run(ReadDrives);
+        if (_search is not null)
+            return;
+        Drives.Children.Clear();
+        foreach (var (root, free, size) in drives)
+            Drives.Children.Add(Ui.Button(L.F($"{root.TrimEnd('\\')} {Ui.Size(free)} free of {Ui.Size(size)}"), "Button.Secondary", async () => await LookAsync(root, size - free)));
+    }
+
+    private async Task LookAsync(string root, long used)
     {
         if (_search is not null)
             return;
         var search = _search = new CancellationTokenSource();
         Drives.Children.Clear();
         Drives.Children.Add(Ui.Button(L.T("Stop"), "Button.Secondary", search.Cancel));
-        long used = new DriveInfo(root) is var drive ? Math.Max(1, drive.TotalSize - drive.AvailableFreeSpace) : 1;
         (Bar.Value, Bar.Visibility) = (0, Visibility.Visible);
         FolderSection.Visibility = FileSection.Visibility = Visibility.Collapsed;
         try
         {
             var progress = new Progress<(long Files, long Bytes)>(p =>
             {
-                Bar.Value = Math.Min(100, 100.0 * p.Bytes / used);
+                if (search.IsCancellationRequested)
+                    return;
+                Bar.Value = Math.Min(100, 100.0 * p.Bytes / Math.Max(1, used));
                 Main.Description = L.F($"{p.Files:N0} files so far, {Ui.Size(p.Bytes)}…");
             });
             // Below the others: it reads the whole drive.
@@ -58,7 +73,12 @@ public partial class SpacePage : UserControl
             Show(_space.Root);
             Main.Description = L.F($"{_space.Files:N0} files, {Ui.Size(_space.Root.Size)}.") + (_space.Skipped > 0 ? " " + L.T("Some of Windows' own folders can't be seen, so it adds up to less than the drive says.") : "");
         }
-        catch (OperationCanceledException) { Main.Description = L.T("Stopped."); }
+        catch (OperationCanceledException)
+        {
+            Main.Description = L.T("Stopped.");
+            if (_space is not null)
+                Show(_space.Root);   // What was seen the last time.
+        }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             Logger.Warn("SpacePage", ex.Message);
@@ -68,7 +88,7 @@ public partial class SpacePage : UserControl
         {
             _search = null;
             Bar.Visibility = Visibility.Collapsed;
-            ShowDrives();
+            await ShowDrivesAsync();
         }
     }
 
@@ -84,8 +104,8 @@ public partial class SpacePage : UserControl
         {
             var pieces = new List<UIElement> { Share(child.Size, folder.Size), new TextBlock { Text = Ui.Size(child.Size), Width = 70, TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center }.Styled("Text.H2") };
             if (child.Folders.Count > 0)
-                pieces.Add(Ui.Button(L.T("Look inside"), "Button.Secondary", () => { Show(child); Scroller.ScrollToTop(); }, L.F($"Look inside {child.Name}")));
-            pieces.Add(Ui.Button(L.T("Open"), "Button.Ghost", () => UI.Shell.Open(child.Path, _window), L.F($"Open {child.Name}")));
+                pieces.Add(Ui.Button(L.T("Look inside"), "Button.Secondary", () => { Show(child); Scroller.ScrollToTop(); UpButton.Focus(); }, L.F($"Look inside {child.Name}")));
+            pieces.Add(Ui.Button(L.T("Open"), "Button.Ghost", () => Open(child.Path), L.F($"Open {child.Name}")));
             FolderList.Children.Add(Ui.Line(child.Name, Space.Explain(child.Path) is { } what ? L.T(what) : null, pieces.ToArray()));
         }
         if (folder.Loose > Space.Worth)
@@ -107,9 +127,24 @@ public partial class SpacePage : UserControl
     private static UIElement Share(long part, long whole) =>
         new ProgressBar { Width = 120, Height = 8, Value = whole <= 0 ? 0 : 100.0 * part / whole, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false }.Styled("Progress");
 
+    private void Open(string folder)
+    {
+        if (Directory.Exists(folder))
+            UI.Shell.Open(folder, _window);
+        else
+            Gone(folder);
+    }
+
+    private void Gone(string path) => MessageDialog.Show(_window, L.T("It isn't there any more"), path);
+
     private void Reveal(string file)
     {
-        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"/select,\"{file}\""))?.Dispose(); }
+        if (!File.Exists(file))
+        {
+            Gone(file);
+            return;
+        }
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Programs.Explorer, $"/select,\"{file}\""))?.Dispose(); }
         catch (System.ComponentModel.Win32Exception ex) { Logger.Warn("SpacePage::Reveal", ex.Message); }
     }
 

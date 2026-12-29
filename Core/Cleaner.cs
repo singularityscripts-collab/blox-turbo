@@ -4,8 +4,9 @@ namespace BloxCode.Core;
 
 public sealed record CleanFile(string Path, long Size, DateTime Changed);
 
-/// <summary>A folder whose contents can go. With <paramref name="Whole"/> each thing directly in it goes or stays as one: a folder where anything is recent stays.</summary>
-public sealed record CleanPlace(string Folder, TimeSpan OlderThan, bool Whole = false, string Pattern = "*");
+/// <summary>A folder whose contents can go. With <paramref name="Whole"/> each thing directly in it goes or stays as one: a folder where anything is recent, or in use, stays.</summary>
+/// <param name="Program">While it is open its place stays as it is, and the group's others can go.</param>
+public sealed record CleanPlace(string Folder, TimeSpan OlderThan, bool Whole = false, string Pattern = "*", string? Program = null);
 
 /// <summary>A kind of leftovers. Texts in English; the page translates them.</summary>
 public sealed record CleanGroup(string Key, string Title, string Description, IReadOnlyList<CleanPlace> Places, bool Ticked, string? BusyWith = null);
@@ -29,25 +30,28 @@ public static class Cleaner
         string local = Local, temp = Temp;
         CleanPlace All(params string[] parts) => new(Path.Combine(parts.Prepend(local).ToArray()), Now);
         var browsers = new List<CleanPlace>();
-        foreach (string root in new[] { @"Google\Chrome\User Data", @"Microsoft\Edge\User Data", @"BraveSoftware\Brave-Browser\User Data", @"Vivaldi\User Data" })
+        foreach (var (root, program) in new[] { (@"Google\Chrome\User Data", "chrome"), (@"Microsoft\Edge\User Data", "msedge"), (@"BraveSoftware\Brave-Browser\User Data", "brave"), (@"Vivaldi\User Data", "vivaldi") })
             foreach (string profile in Folders(Path.Combine(local, root)).Where(f => Path.GetFileName(f) is "Default" or "Guest Profile" || Path.GetFileName(f).StartsWith("Profile ")))
-                browsers.AddRange(new[] { @"Cache\Cache_Data", @"Code Cache\js", @"Code Cache\wasm", "GPUCache" }.Select(c => new CleanPlace(Path.Combine(profile, c), Now)));
+                browsers.AddRange(new[] { @"Cache\Cache_Data", @"Code Cache\js", @"Code Cache\wasm", "GPUCache" }.Select(c => new CleanPlace(Path.Combine(profile, c), Now, Program: program)));
         foreach (string root in new[] { @"Opera Software\Opera Stable", @"Opera Software\Opera GX Stable" })
-            browsers.AddRange(new[] { @"Cache\Cache_Data", @"Default\Cache\Cache_Data" }.Select(c => new CleanPlace(Path.Combine(local, root, c), Now)));
-        browsers.AddRange(Folders(Path.Combine(local, @"Mozilla\Firefox\Profiles")).Select(p => new CleanPlace(Path.Combine(p, "cache2", "entries"), Now)));
+            browsers.AddRange(new[] { @"Cache\Cache_Data", @"Default\Cache\Cache_Data" }.Select(c => new CleanPlace(Path.Combine(local, root, c), Now, Program: "opera")));
+        browsers.AddRange(Folders(Path.Combine(local, @"Mozilla\Firefox\Profiles")).Select(p => new CleanPlace(Path.Combine(p, "cache2", "entries"), Now, Program: "firefox")));
 
         return new CleanGroup[]
         {
-            new("temp", L.K("Leftovers of programs"), L.K("Windows' temporary folder. Only what nobody has touched for 3 days."), new[] { new CleanPlace(temp, Days, Whole: true) }, true),
+            new("temp", L.K("Leftovers of programs"), L.K("Windows' temporary folder. Only what nobody has touched for 3 days."), IsTemporary(temp) ? new[] { new CleanPlace(temp, Days, Whole: true) } : Array.Empty<CleanPlace>(), true),
             new("reports", L.K("Crash reports"), L.K("What programs saved when they crashed. Only their makers would read them."),
                 new[] { All("CrashDumps"), All("Microsoft", "Windows", "WER", "ReportArchive"), All("Microsoft", "Windows", "WER", "ReportQueue") }, true),
             new("roblox", L.K("Roblox's temporary files"), L.K("Old logs, installers and pictures it keeps for later. Your settings stay. Games may load slower the first time."),
-                new[] { new CleanPlace(Path.Combine(local, "Roblox", "logs"), Day, Pattern: "*.log"), new CleanPlace(Path.Combine(local, "Roblox", "logs", "crashes"), Day), All("Roblox", "Downloads"), new CleanPlace(Path.Combine(temp, "Roblox"), Now) }, true, PlayMode.Player + ",RobloxStudioBeta"),
-            new("browsers", L.K("Browsers' saved pages"), L.K("Pictures and pages kept to open faster. Passwords, history and logins stay. Sites open slower the first time."), browsers, false, "chrome,msedge,brave,vivaldi,opera,firefox"),
+                new[] { new CleanPlace(Path.Combine(local, "Roblox", "logs"), Day, Pattern: "*.log"), new CleanPlace(Path.Combine(local, "Roblox", "logs", "crashes"), Day), All("Roblox", "Downloads"), new CleanPlace(Path.Combine(temp, "Roblox"), Now) }, true, PlayMode.Player + ",RobloxPlayerInstaller,RobloxPlayerLauncher,RobloxStudioBeta,RobloxStudioInstaller"),
+            new("browsers", L.K("Browsers' saved pages"), L.K("Pictures and pages kept to open faster. Passwords, history and logins stay. Sites open slower the first time."), browsers, false),
             new("shaders", L.K("Games' prepared graphics"), L.K("Games make them again, and may stutter a little until they do. Worth it only when space is short."),
                 new[] { All("D3DSCache"), All("NVIDIA", "DXCache"), All("NVIDIA", "GLCache"), All("AMD", "DxCache"), All("AMD", "DxcCache") }, false),
         };
     }
+
+    /// <summary>Someone may have pointed Windows' temporary folder at one of their own.</summary>
+    public static bool IsTemporary(string folder) => folder.Split('\\', '/').Any(f => f.EndsWith("temp", StringComparison.OrdinalIgnoreCase) || f.EndsWith("tmp", StringComparison.OrdinalIgnoreCase));
 
     private static IEnumerable<string> Folders(string path)
     {
@@ -58,11 +62,23 @@ public static class Cleaner
     /// <summary>The program that has to close before this group can go, or null.</summary>
     public static string? Busy(CleanGroup group) => group.BusyWith?.Split(',').FirstOrDefault(name => Turbo.Pc.Processes(name).Count > 0);
 
-    /// <summary>In the temporary folder, but not leftovers of programs: Roblox has its own group, and the others are ours.</summary>
-    private static readonly HashSet<string> NotLeftovers = new(StringComparer.OrdinalIgnoreCase) { "Roblox", "BloxCode", "BloxTurbo", "BloxContas" };
+    /// <summary>Those whose own places in the group have to wait for them to close.</summary>
+    public static IReadOnlyList<string> Open(CleanGroup group) => group.Places.Select(p => p.Program).OfType<string>().Distinct().Where(name => Turbo.Pc.Processes(name).Count > 0).ToList();
 
-    /// <summary>When this person's session began: what a program made since may still be in use, however old.</summary>
-    private static DateTime SessionStart(DateTime now) => Turbo.Pc.Processes("explorer").Select(p => p.StartedAt).Min() ?? now;
+    /// <summary>Whether a file belongs to one of the programs that are <paramref name="open"/>.</summary>
+    public static bool Waits(CleanGroup group, CleanFile file, IReadOnlyCollection<string> open) =>
+        open.Count > 0 && group.Places.Any(p => p.Program is { } program && open.Contains(program) && file.Path.StartsWith(Root(p) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase));
+
+    private static string Root(CleanPlace place) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(place.Folder));
+
+    /// <summary>
+    /// In the temporary folder, but not leftovers of programs: Roblox has its own group, some are ours, and .net is where
+    /// programs like this one keep pieces they load again and again, however old, without holding the files.
+    /// </summary>
+    private static readonly HashSet<string> NotLeftovers = new(StringComparer.OrdinalIgnoreCase) { "Roblox", "BloxCode", "BloxTurbo", "BloxContas", ".net" };
+
+    /// <summary>When this person's session began: what a program made since may still be in use, however old. Explorer alone may have started again.</summary>
+    private static DateTime SessionStart(DateTime now) => new[] { "explorer", "sihost", "taskhostw" }.SelectMany(name => Turbo.Pc.Processes(name)).Select(p => p.StartedAt).Min() ?? now;
 
     private static readonly EnumerationOptions Here = new() { AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = true };
     private static readonly EnumerationOptions Within = new() { AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = true, RecurseSubdirectories = true };
@@ -82,7 +98,12 @@ public static class Cleaner
             {
                 if (!place.Whole)
                 {
-                    found.AddRange(Files(new DirectoryInfo(place.Folder), place.Pattern, Within).Where(f => f.Changed <= limit));
+                    foreach (var file in Files(new DirectoryInfo(place.Folder), place.Pattern, Within))
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        if (file.Changed <= limit)
+                            found.Add(file);
+                    }
                     continue;
                 }
                 foreach (var entry in new DirectoryInfo(place.Folder).EnumerateFileSystemInfos("*", Here))
@@ -90,9 +111,13 @@ public static class Cleaner
                     ct.ThrowIfCancellationRequested();
                     if (NotLeftovers.Contains(entry.Name))
                         continue;
-                    var files = entry is DirectoryInfo folder ? Files(folder, "*", Within).ToList() : new() { Describe((FileInfo)entry) };
-                    if (files.All(f => f.Changed <= limit))
-                        found.AddRange(files);
+                    try
+                    {
+                        var files = entry is DirectoryInfo folder ? Files(folder, "*", Within).ToList() : new() { Describe((FileInfo)entry) };
+                        if (files.All(f => f.Changed <= limit))
+                            found.AddRange(files);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }   // Its program is working on it: it stays.
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Logger.Info("Cleaner::Find", ex.Message); }
@@ -127,20 +152,41 @@ public static class Cleaner
         long freed = 0;
         int deleted = 0, busy = 0, done = 0;
         var folders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var roots = group.Places.Where(p => IsSafe(p.Folder)).Select(p => Path.TrimEndingDirectorySeparator(Path.GetFullPath(p.Folder))).ToList();
+        var open = Open(group);   // Asked again: it may have been opened since.
+        var places = group.Places.Where(p => IsSafe(p.Folder)).Select(p => (Root: Root(p), Place: p)).ToList();
+        var shown = files.ToHashSet();
+        var whole = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         foreach (var file in files)
         {
             if (++done % 50 == 0)
                 progress?.Report(done);
-            var root = roots.FirstOrDefault(r => file.Path.StartsWith(r + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase));
+            var (root, place) = places.FirstOrDefault(p => file.Path.StartsWith(p.Root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase));
             if (root is null)
                 continue;
+            if (place.Program is { } program && open.Contains(program))
+            {
+                busy++;
+                continue;
+            }
+            if (place.Whole && file.Path.IndexOf(Path.DirectorySeparatorChar, root.Length + 1) is > 0 and var end)
+            {
+                string folder = file.Path[..end];
+                if (!whole.TryGetValue(folder, out bool quiet))
+                    whole[folder] = quiet = !Linked(new DirectoryInfo(folder), root) && IsQuiet(folder, shown);
+                if (!quiet)
+                {
+                    busy++;
+                    continue;
+                }
+            }
+            bool locked = false;
+            var now = new FileInfo(file.Path);
             try
             {
-                var now = new FileInfo(file.Path);
-                if (!now.Exists || now.Length != file.Size || Describe(now) != file || Linked(now.Directory, root))
+                if (!now.Exists || Describe(now) != file || Linked(now.Directory, root))
                     continue;
-                if (now.IsReadOnly)
+                locked = now.IsReadOnly;
+                if (locked)
                     now.IsReadOnly = false;
                 now.Delete();
                 freed += file.Size;
@@ -148,13 +194,36 @@ public static class Cleaner
                 for (string? up = now.DirectoryName; up is not null && up.Length > root.Length; up = Path.GetDirectoryName(up))
                     folders.Add(up);
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { busy++; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                busy++;
+                if (locked)
+                    try { now.IsReadOnly = true; } catch (Exception again) when (again is IOException or UnauthorizedAccessException) { }
+            }
         }
         // The deepest first; one with something left in it refuses, which is what is wanted.
         foreach (string folder in folders.OrderByDescending(f => f.Length))
             try { Directory.Delete(folder); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         Logger.Info("Cleaner::Delete", $"{group.Key}: {deleted} files, {freed} bytes; {busy} in use");
         return new CleanResult(freed, deleted, busy);
+    }
+
+    /// <summary>Nothing in the folder is new, changed or open: half of a program's files gone is worse than all of them there.</summary>
+    private static bool IsQuiet(string folder, HashSet<CleanFile> shown)
+    {
+        try
+        {
+            foreach (var file in Files(new DirectoryInfo(folder), "*", Within))
+            {
+                if (!shown.Contains(file))
+                    return false;
+                // Refused while anyone has it open, or runs it.
+                bool locked = File.GetAttributes(file.Path).HasFlag(FileAttributes.ReadOnly);
+                using var _ = new FileStream(file.Path, FileMode.Open, locked ? FileAccess.Read : FileAccess.ReadWrite, FileShare.None, bufferSize: 0);
+            }
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
     }
 
     /// <summary>A folder on the way that became a link since the search.</summary>

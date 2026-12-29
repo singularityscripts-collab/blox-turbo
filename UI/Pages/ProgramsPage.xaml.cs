@@ -13,14 +13,23 @@ public partial class ProgramsPage : UserControl
         _window = window;
         InitializeComponent();
         Localizer.Apply(this);
-        ShowStartup();
-        Loaded += async (_, _) => await LookAsync();
+        Loaded += async (_, _) =>
+        {
+            await ShowStartupAsync();
+            await LookAsync();
+        };
     }
 
-    private void ShowStartup()
+    private async Task ShowStartupAsync()
     {
+        List<StartupItem> items;
+        try { items = await Task.Run(Startup.List); }   // It reads each program's file for its name.
+        catch (Exception ex)
+        {
+            Logger.Error("ProgramsPage::Startup", ex);
+            items = new();
+        }
         StartupList.Children.Clear();
-        var items = Startup.List();
         foreach (var item in items)
         {
             if (item.Approval is null)
@@ -63,19 +72,30 @@ public partial class ProgramsPage : UserControl
 
     private async Task CloseAsync(OpenProgram program)
     {
-        if (!MessageDialog.Ask(_window, L.F($"Close {program.Name}?"), L.T("Save what you were doing in it first."), L.T("Close"), L.T("Cancel")))
+        if (program.HasWindow && !MessageDialog.Ask(_window, L.F($"Close {program.Name}?"), L.T("Save what you were doing in it first."), L.T("Close"), L.T("Cancel")))
             return;
-        NowSection.Description = L.F($"Closing {program.Name}…");
-        if (program.HasWindow && await Programs.CloseAsync(program, TimeSpan.FromSeconds(6)))
+        NowList.IsEnabled = RefreshButton.IsEnabled = false;   // One at a time.
+        try
         {
-            await LookAsync();
-            return;
-        }
-        // It may be asking whether to save, live by the clock, or be stuck.
-        if (MessageDialog.Ask(_window, L.F($"{program.Name} is still open"), L.T("It may be asking you something: look at its window first. Ending it now loses what wasn't saved."), L.T("End it"), L.T("Leave it"), danger: true))
-            if (!await Task.Run(() => Programs.End(program)))
+            if (program.HasWindow)
+            {
+                NowSection.Description = L.F($"Closing {program.Name}…");
+                if (await Task.Run(() => Programs.CloseAsync(program, TimeSpan.FromSeconds(6))))
+                    return;
+            }
+            // It may be asking whether to save, live by the clock, or be stuck.
+            bool end = program.HasWindow
+                ? MessageDialog.Ask(_window, L.F($"{program.Name} is still open"), L.T("It may be asking you something: look at its window first. Ending it now loses what wasn't saved."), L.T("End it"), L.T("Leave it"), danger: true)
+                : MessageDialog.Ask(_window, L.F($"End {program.Name}?"), L.T("It works without a window, so it can't be asked to close. Ending it loses what wasn't saved, and what depends on it stops until you open it again."), L.T("End it"), L.T("Leave it"), danger: true);
+            if (end && !await Task.Run(() => Programs.End(program)))
                 MessageDialog.Show(_window, L.T("Windows didn't allow it"), L.F($"{program.Name} may be running as administrator."));
-        await LookAsync();
+        }
+        catch (Exception ex) { Logger.Error("ProgramsPage::Close", ex); }
+        finally
+        {
+            NowList.IsEnabled = true;
+            await LookAsync();
+        }
     }
 
     private async void OnRefresh(object sender, RoutedEventArgs e) => await LookAsync();

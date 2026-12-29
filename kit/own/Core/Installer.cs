@@ -78,7 +78,12 @@ public static class Installer
         Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, throwOnMissingSubKey: false);
         foreach (string link in new[] { StartMenuShortcut, DesktopShortcut })
             try { File.Delete(link); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-        // Without a console `timeout` won't wait; ping does.
-        Process.Start(new ProcessStartInfo("cmd.exe", $"/c ping -n 6 127.0.0.1 >nul & rmdir /S /Q \"{Paths.Base}\"") { CreateNoWindow = true, UseShellExecute = false })?.Dispose();
+        // Without a console `timeout` won't wait; ping does. A second go for a file still held at the first.
+        string wait = "ping -n 6 127.0.0.1 >nul", remove = $"rmdir /S /Q \"{Paths.Base}\"";
+        Process.Start(new ProcessStartInfo("cmd.exe", $"/c {wait} & {remove} & {wait} & if exist \"{Paths.Base}\" {remove}")
+        {
+            CreateNoWindow = true, UseShellExecute = false,
+            WorkingDirectory = Environment.SystemDirectory,   // Not its own folder, which couldn't be removed then.
+        })?.Dispose();
     }
 }
