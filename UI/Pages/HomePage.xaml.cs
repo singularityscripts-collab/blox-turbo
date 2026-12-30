@@ -106,6 +106,7 @@ public partial class HomePage : UserControl
 
     private void ShowPrograms(List<OpenProgram> programs)
     {
+        using var rows = Motion.Remake(ProgramList);
         ProgramList.Children.Clear();
         foreach (var program in programs)
         {
@@ -125,8 +126,8 @@ public partial class HomePage : UserControl
         PlayButton.Content = on ? L.T("I'm done playing") : L.T("Get the PC ready");
         PlayButton.IsEnabled = on || _programs is not null;   // Nothing is touched before the person can see it on the list.
         PlayText.Text = News?.Invoke() ?? "";
-        PlayBox.Visibility = PlayText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        PlayTick.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+        Motion.Show(PlayBox, PlayText.Text.Length > 0);
+        Motion.Show(PlayTick, on, atOnce: true);
         ProgramList.IsEnabled = !on;
         _window.RefreshStatus();
     }
@@ -145,7 +146,7 @@ public partial class HomePage : UserControl
                 return;
             }
             PlayText.Text = L.T("Getting it ready…");
-            PlayBox.Visibility = Visibility.Visible;
+            Motion.Show(PlayBox, true);
             // Only the ones on the list: nothing is touched that the person didn't see.
             var seen = (_programs ?? new()).Select(p => p.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var did = await Task.Run(async () => await PlayMode.StartAsync((await Programs.OpenAsync(TimeSpan.FromMilliseconds(100))).Where(p => p.HasWindow && seen.Contains(p.Path)).ToList()));
@@ -198,6 +199,7 @@ public partial class HomePage : UserControl
         var found = Checkup.Judge(facts);
         CheckSection.Description = found.Count == 0 ? L.T("Nothing. This PC is ready to play.")
             : found.Any(f => f.Important) ? L.T("The ones at the top matter the most.") : L.T("Nothing serious, but these may help.");
+        using var rows = Motion.Remake(Findings);
         Findings.Children.Clear();
         foreach (var finding in found)
         {
@@ -285,6 +287,7 @@ public partial class HomePage : UserControl
 
     private void ShowReadings()
     {
+        using var rows = Motion.Remake(Readings);
         Readings.Children.Clear();
         if (Checkup.Gain(Turbo.Data.Readings) is { } gain)
             Readings.Children.Add(Ui.Note(gain switch

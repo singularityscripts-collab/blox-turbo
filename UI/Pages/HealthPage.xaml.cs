@@ -52,6 +52,7 @@ public partial class HealthPage : UserControl
     private void Show(HealthReport report)
     {
         Main.Description = L.T("What a part doesn't say isn't here.");
+        using var rows = Motion.Remake(Rows);
         Rows.Children.Clear();
         foreach (var disk in report.Disks)
             Add(disk.Name, disk.IsWell switch

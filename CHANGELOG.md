@@ -1,5 +1,13 @@
 # Log de atualizações do Blox Turbo
 
+## 1.3.0 — As telas se mexem
+
+### Animações
+
+- **Espaço:** ao entrar em uma pasta, a lista chega de um lado; ao voltar, do outro. As barras enchem até o tamanho certo.
+- **Saúde, Limpar, Programas e Vou jogar:** as linhas e os avisos entram e saem com um movimento curto.
+- Sem nenhuma animação, se você desligou em Configurações.
+
 ## 1.2.0 — A energia volta sozinha
 
 ### Novo

@@ -22,7 +22,7 @@ public static class Ui
     /// <summary>One line of a list: what it is, a detail under it, and what can be done, at the right.</summary>
     public static DockPanel Line(string title, string? details, params UIElement[] right)
     {
-        var line = new DockPanel { Margin = new Thickness(0, 6, 0, 6), LastChildFill = true };
+        var line = new DockPanel { Margin = new Thickness(0, 6, 0, 6), LastChildFill = true, Tag = title };   // How Motion knows it when the list is made again.
         var side = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         foreach (var piece in right)
         {

@@ -47,18 +47,18 @@ public partial class SpacePage : UserControl
             var stop = Ui.Button(L.T("Stop"), "Button.Secondary", search.Cancel);
             stop.HorizontalAlignment = HorizontalAlignment.Left;
             Drives.Children.Add(stop);
-            Bar.Visibility = Visibility.Visible;
+            Motion.Show(Bar, true);
             FolderSection.Visibility = FileSection.Visibility = Visibility.Collapsed;
             return;
         }
-        Bar.Visibility = Visibility.Collapsed;
+        Motion.Show(Bar, false, atOnce: true);
         if (_space is not null && _folder is null)
             Show(_space.Root);
     }
 
     private void ShowProgress()
     {
-        Bar.Value = _done;
+        Motion.Reach(Bar, _done);
         if (_said is not null)
             Main.Description = _said();
     }
@@ -89,6 +89,7 @@ public partial class SpacePage : UserControl
         var drives = await Task.Run(ReadDrives);
         if (_search is not null)
             return;
+        using var rows = Motion.Remake(Drives);
         Drives.Children.Clear();   // After the wait: another call of this may have filled it meanwhile.
         foreach (var (root, free, size) in drives)
             Drives.Children.Add(Ui.Line(L.F($"Drive {root.TrimEnd('\\')}"), L.F($"{Ui.Size(free)} free of {Ui.Size(size)}"), Share(size - free, size),
@@ -139,6 +140,7 @@ public partial class SpacePage : UserControl
 
     private void Show(SpaceFolder folder)
     {
+        bool back = _folder is not null && _folder.Parent == folder;
         _folder = folder;
         FolderSection.Visibility = FileSection.Visibility = Visibility.Visible;
         FolderSection.Title = L.T("Folders");
@@ -169,6 +171,8 @@ public partial class SpacePage : UserControl
                 Ui.Button(L.T("Show it"), "Button.Ghost", () => Reveal(file.Path), L.F($"Show {Path.GetFileName(file.Path)}"))));
         if (FileList.Children.Count == 0)
             FileList.Children.Add(Ui.Note(L.T("No big files here.")));
+        Motion.Enter(FolderList, back);
+        Motion.Enter(FileList, back);
     }
 
     /// <summary>A bar as long as its part of the whole.</summary>

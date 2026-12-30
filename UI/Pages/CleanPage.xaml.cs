@@ -46,6 +46,7 @@ public partial class CleanPage : UserControl
             var found = await Task.Run(() => Cleaner.Groups().Select(g => (Group: g, Files: Cleaner.Find(g, DateTime.UtcNow, gone), Busy: Cleaner.Busy(g), Open: Cleaner.Open(g))).ToList(), gone);
             var bin = await Task.Run(Cleaner.RecycleBin);
             _rows.Clear();
+            using var moves = Motion.Remake(Groups);
             Groups.Children.Clear();
             foreach (var (group, all, busy, open) in found)
             {

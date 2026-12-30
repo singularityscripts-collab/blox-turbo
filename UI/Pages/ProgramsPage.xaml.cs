@@ -29,6 +29,7 @@ public partial class ProgramsPage : UserControl
             Logger.Error("ProgramsPage::Startup", ex);
             items = new();
         }
+        using var rows = Motion.Remake(StartupList);
         StartupList.Children.Clear();
         foreach (var item in items)
         {
@@ -58,6 +59,7 @@ public partial class ProgramsPage : UserControl
         try
         {
             var programs = await Programs.OpenAsync(TimeSpan.FromSeconds(1.5));
+            using var rows = Motion.Remake(NowList);
             NowList.Children.Clear();
             foreach (var program in programs.Where(p => p.Memory > 60L << 20 || p.Cpu > 0.02).Take(14))
                 NowList.Children.Add(Ui.Line(program.Name, L.F($"{Ui.Size(program.Memory)} of memory, {program.Cpu * 100:0}% of the processor"),
