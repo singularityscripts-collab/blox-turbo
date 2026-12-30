@@ -117,6 +117,7 @@ public static class Turbo
             Saved = !_unread && Store.Write(File, Data);
             if (Saved)
                 Store.Write(Copy, Data);
+            Comeback.Follow();
             return Saved;
         }
     }
@@ -143,4 +144,32 @@ public static class Turbo
 
     [DllImport("advapi32.dll", CharSet = CharSet.Unicode)]
     private static extern int RegLoadAppKey(string file, out SafeRegistryHandle key, int access, int options, int reserved);
+}
+
+/// <summary>
+/// A power cut in the middle of a game leaves the PC at full speed, and the person may not open the app again for days.
+/// While there is power to give back, Windows is asked to start the app once, without a window, at the next sign-in.
+/// </summary>
+public static class Comeback
+{
+    public const string Argument = "-giveback";
+    private const string Once = @"Software\Microsoft\Windows\CurrentVersion\RunOnce";
+
+    /// <summary>With every save, so the request is there before the power changes and goes away with the last of it.</summary>
+    public static void Follow() => Ask(Turbo.Data.Playing?.PowerOurs is not null || Turbo.Data.PowerLater is not null);
+
+    /// <summary>Windows takes the request away before it starts the app: what still waits then, as for the plug, is asked again.</summary>
+    public static void Ask(bool wanted)
+    {
+        try
+        {
+            using var key = wanted ? Turbo.User.CreateSubKey(Once) : Turbo.User.OpenSubKey(Once, writable: true);
+            string command = $"\"{Paths.Process}\" {Argument}";
+            if (!wanted)
+                key?.DeleteValue(AppInfo.Id, throwOnMissingValue: false);
+            else if (key!.GetValue(AppInfo.Id) as string != command)
+                key.SetValue(AppInfo.Id, command);
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException or IOException) { Logger.Warn("Comeback", ex.Message); }   // It goes back when the app is opened, as always.
+    }
 }

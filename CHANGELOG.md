@@ -1,5 +1,13 @@
 # Log de atualizações do Blox Turbo
 
+## 1.2.0 — A energia volta sozinha
+
+### Novo
+
+- **Energia:** se o PC desligar ou o programa fechar de repente no meio do jogo, o plano de energia de antes volta
+  sozinho quando você entrar no Windows de novo.
+- **Espaço:** a busca continua enquanto você olha as outras abas.
+
 ## 1.1.0 — Desfazer mais seguro e telas mais claras
 
 ### Consertado

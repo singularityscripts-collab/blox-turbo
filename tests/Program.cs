@@ -140,7 +140,7 @@ await Check("C8", "temp: uma pasta com algo em uso, ou novo desde a busca, fica 
 await Check("C9", "pasta temporária apontada para uma pasta comum não é limpa", async () =>
 {
     Expect(Cleaner.IsTemporary(@"C:\Users\Zé\AppData\Local\Temp") && Cleaner.IsTemporary(@"C:\Users\a\AppData\Local\Temp\2") && Cleaner.IsTemporary(@"D:\WinTmp"), "refused");
-    Expect(!Cleaner.IsTemporary(@"D:\Hugo\Documents\Downloads") && !Cleaner.IsTemporary(@"D:\Hugo\Templates\x"), "accepted");
+    Expect(!Cleaner.IsTemporary(@"D:\Ana\Documents\Downloads") && !Cleaner.IsTemporary(@"D:\Ana\Templates\x"), "accepted");
     await Task.CompletedTask;
 });
 await Check("C5", "Roblox: logs velhos, instaladores e imagens; as configurações ficam; espera o jogo fechar", async () =>
@@ -609,6 +609,39 @@ await Check("P2", "depois de uma queda, a próxima abertura devolve, sem mexer e
     PlayMode.Stop(reopen: false);
     Expect(pc.Active == FakePc.Balanced && chrome.Tuning.Priority == ProcessTuning.Normal, "not given back");
     Same(pc.Running[^1].Tuning.Priority, ProcessTuning.High, "a stranger was changed");
+});
+await Check("P12", "queda de luz jogando: o pedido ao Windows existe antes de a energia mudar e some quando ela volta", async () =>
+{
+    var pc = Pc();
+    string? Asked() { using var key = Turbo.User.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\RunOnce"); return key?.GetValue(AppInfo.Id) as string; }
+    Same(Asked(), null, "from nowhere");
+    pc.BeforeChange = () => Expect(Turbo.Data.Playing?.PowerOurs is null || Asked() is not null, "the power changed before asking");
+    await PlayMode.StartAsync(Array.Empty<OpenProgram>());
+    Same(Asked(), $"\"{Paths.Process}\" {Comeback.Argument}", "command");
+    Expect(Asked()!.Length < 260, "Windows doesn't run one this long");
+    // The power went out: Windows takes the request away, and starts the app with it.
+    using (var key = Turbo.User.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\RunOnce", writable: true)) key!.DeleteValue(AppInfo.Id);
+    pc.BeforeChange = null;
+    Turbo.Load();
+    PlayMode.Stop(reopen: false); Power.Settle();
+    Expect(pc.Active == FakePc.Balanced && Asked() is null, "after the comeback");
+    // Without power to give back there is nothing to ask for: chosen off, or on battery.
+    Turbo.Data.PlayPower = false;
+    await PlayMode.StartAsync(Array.Empty<OpenProgram>());
+    Same(Asked(), null, "power off");
+    PlayMode.Stop();
+    (Turbo.Data.PlayPower, pc.OnBattery) = (true, true);
+    await PlayMode.StartAsync(Array.Empty<OpenProgram>());
+    Same(Asked(), null, "on battery");
+    pc.OnBattery = false; PlayMode.Tick(now);
+    Expect(Asked() is not null, "plugged in");
+    PlayMode.Stop();
+    Same(Asked(), null, "end");
+    // What waits for the plug is asked for again at each sign-in, until it goes back.
+    Turbo.Data.PowerLater = new Original { Before = "modes:a/?", Ours = "modes:b/?" }; Turbo.Save();
+    Expect(Asked() is not null, "waiting for the plug");
+    Turbo.Data.PowerLater = null; Turbo.Save();
+    Same(Asked(), null, "settled");
 });
 await Check("P3", "fechar: só com janela e sem forçar; na bateria não acelera; energia trocada por fora fica", async () =>
 {

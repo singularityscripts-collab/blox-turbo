@@ -8,7 +8,8 @@ namespace BloxCode;
 
 /// <summary>
 /// Starts an app of the kit. Arguments: -install (what Blox Code passes to the file it downloaded), -uninstall [-quiet],
-/// -upgrade (the updater's), -noupdate, and whatever the app itself takes (<see cref="AppPages.Handle"/>).
+/// -upgrade (the updater's), -noupdate, -giveback (only <see cref="First"/>, without a window), and whatever the app
+/// itself takes (<see cref="AppPages.Handle"/>).
 /// </summary>
 public partial class App : Application
 {
@@ -89,14 +90,21 @@ public partial class App : Application
         Updater.NoteInstalledVersion();
 
         _only = new Mutex(true, $"{AppInfo.Id}-{Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(Paths.Config.ToLowerInvariant())))[..12]}", out bool first);
-        if (!first)
+        bool quiet = Has("-giveback");
+        if (!first && (quiet || FocusOther() || !Freed(_only)))
         {
-            FocusOther();
+            if (!quiet)
+                FocusOther();   // It was only starting: by now it may have its window.
             Shutdown();
             return;
         }
 
         First?.Invoke();
+        if (quiet)
+        {
+            Shutdown();
+            return;
+        }
 
         if (!Has("-noupdate") && Store.Settings.AutoUpdate && Paths.IsRunningInstalled && Updater.IsConfigured)
         {
@@ -124,7 +132,8 @@ public partial class App : Application
     }
 
     /// <summary>Brings the copy that is already open to the front, whatever its file is called: a browser may have named this one "(1)".</summary>
-    private static void FocusOther()
+    /// <returns>False when it has no window: it is closing, or only came to give something back.</returns>
+    private static bool FocusOther()
     {
         // By the title, the front ones first: the app's own questions have it too, and come before the window behind them.
         for (var window = IntPtr.Zero; (window = FindWindowEx(IntPtr.Zero, window, null, AppInfo.Name)) != IntPtr.Zero; )
@@ -135,8 +144,16 @@ public partial class App : Application
             if (IsIconic(window))
                 ShowWindow(window, 9);   // SW_RESTORE; one that fills the screen stays so.
             SetForegroundWindow(window);
-            return;
+            return true;
         }
+        return false;
+    }
+
+    /// <summary>The other copy ended, and this one goes on in its place.</summary>
+    private static bool Freed(Mutex only)
+    {
+        try { return only.WaitOne(TimeSpan.FromSeconds(6)); }
+        catch (AbandonedMutexException) { return true; }   // It ended without saying so: it is ours all the same.
     }
 
     /// <summary>A folder or a page may have the same title.</summary>

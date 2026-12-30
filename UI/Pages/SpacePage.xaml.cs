@@ -7,19 +7,67 @@ namespace BloxCode.UI.Pages;
 public partial class SpacePage : UserControl
 {
     private readonly MainWindow _window;
-    private CancellationTokenSource? _search;
-    private static Space? _space;   // Kept between visits: looking may take minutes.
     private SpaceFolder? _folder;
+    // Looking may take minutes: it goes on whatever page is open, and what it found is kept between visits.
+    private static CancellationTokenSource? _search;
+    private static Space? _space;
+    private static double _done;   // Of 100.
+    /// <summary>How the search goes, or how it ended; made when shown, as the language may change.</summary>
+    private static Func<string>? _said;
+    private static event Action? Moved, Ended;
 
     public SpacePage(MainWindow window)
     {
         _window = window;
         InitializeComponent();
         Localizer.Apply(this);
-        if (_space is not null)
+        ShowSearch();
+        Action ended = async () => await ShowEndAsync();
+        Loaded += async (_, _) =>
+        {
+            Moved += ShowProgress;
+            Ended += ended;
+            ShowSearch();   // It may have ended since the page was made.
+            await ShowDrivesAsync();
+        };
+        Unloaded += (_, _) =>
+        {
+            Moved -= ShowProgress;
+            Ended -= ended;
+        };
+    }
+
+    /// <summary>The search as it is now: going on, ended, or never started.</summary>
+    private void ShowSearch()
+    {
+        ShowProgress();
+        if (_search is { } search)
+        {
+            Drives.Children.Clear();
+            var stop = Ui.Button(L.T("Stop"), "Button.Secondary", search.Cancel);
+            stop.HorizontalAlignment = HorizontalAlignment.Left;
+            Drives.Children.Add(stop);
+            Bar.Visibility = Visibility.Visible;
+            FolderSection.Visibility = FileSection.Visibility = Visibility.Collapsed;
+            return;
+        }
+        Bar.Visibility = Visibility.Collapsed;
+        if (_space is not null && _folder is null)
             Show(_space.Root);
-        Loaded += async (_, _) => await ShowDrivesAsync();
-        Unloaded += (_, _) => _search?.Cancel();
+    }
+
+    private void ShowProgress()
+    {
+        Bar.Value = _done;
+        if (_said is not null)
+            Main.Description = _said();
+    }
+
+    private async Task ShowEndAsync()
+    {
+        _folder = null;   // Of the search before.
+        ShowSearch();
+        await ShowDrivesAsync();
     }
 
     /// <summary>Away from the window: a disk that sleeps, or a card reader, may take seconds to answer. The network's aren't even asked.</summary>
@@ -41,57 +89,51 @@ public partial class SpacePage : UserControl
         var drives = await Task.Run(ReadDrives);
         if (_search is not null)
             return;
-        Drives.Children.Clear();
+        Drives.Children.Clear();   // After the wait: another call of this may have filled it meanwhile.
         foreach (var (root, free, size) in drives)
             Drives.Children.Add(Ui.Line(L.F($"Drive {root.TrimEnd('\\')}"), L.F($"{Ui.Size(free)} free of {Ui.Size(size)}"), Share(size - free, size),
-                Ui.Button(_space?.Root.Path == root ? L.T("Look again") : L.T("Look inside"), _space is null ? "Button.Primary" : "Button.Secondary", async () => await LookAsync(root, size - free), L.F($"Look inside drive {root.TrimEnd('\\')}"))));
+                Ui.Button(_space?.Root.Path == root ? L.T("Look again") : L.T("Look inside"), _space is null ? "Button.Primary" : "Button.Secondary", async () =>
+                {
+                    var looking = LookAsync(root, size - free);
+                    ShowSearch();
+                    await looking;
+                }, L.F($"Look inside drive {root.TrimEnd('\\')}"))));
     }
 
-    private async Task LookAsync(string root, long used)
+    private static async Task LookAsync(string root, long used)
     {
         if (_search is not null)
             return;
         var search = _search = new CancellationTokenSource();
-        Drives.Children.Clear();
-        var stop = Ui.Button(L.T("Stop"), "Button.Secondary", search.Cancel);
-        stop.HorizontalAlignment = HorizontalAlignment.Left;
-        Drives.Children.Add(stop);
-        (Bar.Value, Bar.Visibility) = (0, Visibility.Visible);
-        FolderSection.Visibility = FileSection.Visibility = Visibility.Collapsed;
+        (_done, _said) = (0, () => L.T("Looking…"));
         try
         {
             var progress = new Progress<(long Files, long Bytes)>(p =>
             {
-                if (search.IsCancellationRequested)
+                if (_search != search || search.IsCancellationRequested)   // The last word may arrive after the end.
                     return;
-                Bar.Value = Math.Min(100, 100.0 * p.Bytes / Math.Max(1, used));
-                Main.Description = L.F($"{p.Files:N0} files so far, {Ui.Size(p.Bytes)}…");
+                _done = Math.Min(100, 100.0 * p.Bytes / Math.Max(1, used));
+                _said = () => L.F($"{p.Files:N0} files so far, {Ui.Size(p.Bytes)}…");
+                Moved?.Invoke();
             });
             // Below the others: it reads the whole drive.
-            _space = await Task.Factory.StartNew(() =>
+            var space = _space = await Task.Factory.StartNew(() =>
             {
                 Thread.CurrentThread.Priority = ThreadPriority.BelowNormal;
                 return Space.Scan(root, progress, search.Token);
             }, search.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
-            Show(_space.Root);
-            Main.Description = L.F($"{_space.Files:N0} files, {Ui.Size(_space.Root.Size)}.") + (_space.Skipped > 0 ? " " + L.T("Some of Windows' own folders can't be seen, so it adds up to less than the drive says.") : "");
+            _said = () => L.F($"{space.Files:N0} files, {Ui.Size(space.Root.Size)}.") + (space.Skipped > 0 ? " " + L.T("Some of Windows' own folders can't be seen, so it adds up to less than the drive says.") : "");
         }
-        catch (OperationCanceledException)
-        {
-            Main.Description = L.T("Stopped.");
-            if (_space is not null)
-                Show(_space.Root);   // What was seen the last time.
-        }
+        catch (OperationCanceledException) { _said = () => L.T("Stopped."); }   // What was seen the last time is shown again.
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             Logger.Warn("SpacePage", ex.Message);
-            Main.Description = ex.Message;
+            _said = () => ex.Message;
         }
         finally
         {
             _search = null;
-            Bar.Visibility = Visibility.Collapsed;
-            await ShowDrivesAsync();
+            Ended?.Invoke();
         }
     }
 

@@ -20,7 +20,7 @@ public static class AppPages
     public static void Prepare()
     {
         Turbo.Load();
-        Installer.BeforeUninstall = UndoEverything;
+        Installer.BeforeUninstall = Leave;
         App.First = () =>
         {
             PlayMode.Stop(reopen: false);   // Left on by a crash or a power cut.
@@ -33,6 +33,7 @@ public static class AppPages
         bool leaving = false;
         System.Windows.Application.Current.SessionEnding += (_, _) => leaving = true;
         System.Windows.Application.Current.Exit += (_, _) => PlayMode.Stop(reopen: !leaving);
+        AppDomain.CurrentDomain.UnhandledException += (_, _) => PlayMode.Stop();   // Falling, it still gives everything back.
         Microsoft.Win32.SystemEvents.PowerModeChanged += async (_, e) =>
         {
             if (e.Mode != Microsoft.Win32.PowerModes.StatusChange || Turbo.Data.PowerLater is null)
@@ -49,6 +50,12 @@ public static class AppPages
         PlayMode.Stop();
         Tweak.UndoAll();
         Startup.UndoAll();
+    }
+
+    private static void Leave()
+    {
+        UndoEverything();
+        Comeback.Ask(false);   // There will be no app to start.
     }
 
     private static string Rest => L.T("The rest of the power setting goes back when you plug the laptop in or out.");
