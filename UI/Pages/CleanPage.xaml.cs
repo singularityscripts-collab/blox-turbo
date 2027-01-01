@@ -139,9 +139,6 @@ public partial class CleanPage : UserControl
             }).ToList());
             long freed = results.Sum(r => r.Freed);
             int busy = results.Sum(r => r.InUse);
-            lock (Turbo.Gate)
-                (Turbo.Data.CleanedAt, Turbo.Data.CleanedBytes) = (DateTime.Now, freed);
-            Turbo.Save();
             return (freed == 0 ? L.T("Nothing could go this time.") : L.F($"{Ui.Size(freed)} free again.")) + (busy == 0 ? "" : " " + (busy == 1 ? L.T("1 file was in use and stayed.") : L.F($"{busy} files were in use and stayed.")));
         }
         catch (Exception ex)

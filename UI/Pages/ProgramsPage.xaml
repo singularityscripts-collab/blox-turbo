@@ -10,7 +10,10 @@
             </ui:Section>
             <ui:Section x:Name="NowSection" Title="Using the PC now" Description="Looking…">
                 <ui:Section.Actions>
-                    <Button x:Name="RefreshButton" Style="{StaticResource Button.Secondary}" Content="Look again" Click="OnRefresh" />
+                    <ui:Flow Gap="10">
+                        <Button x:Name="FreeButton" Style="{StaticResource Button.Primary}" Content="Free up memory" Click="OnFree" />
+                        <Button x:Name="RefreshButton" Style="{StaticResource Button.Secondary}" Content="Look again" Click="OnRefresh" />
+                    </ui:Flow>
                 </ui:Section.Actions>
                 <StackPanel x:Name="NowList" Margin="0,8,0,0" />
             </ui:Section>

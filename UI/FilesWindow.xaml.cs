@@ -14,6 +14,6 @@ public partial class FilesWindow : Window
         Owner = owner;
         Title = Heading.Text = title;
         Details.Text = files.Count == 1 ? L.F($"1 file, {Ui.Size(files[0].Size)}") : L.F($"{files.Count:N0} files, {Ui.Size(files.Sum(f => f.Size))}");
-        Files.ItemsSource = files.Select(f => new { f.Path, Size = Ui.Size(f.Size) }).ToList();
+        Files.ItemsSource = files.Select(f => new { f.Path, Name = Path.GetFileName(f.Path), Folder = Path.GetDirectoryName(f.Path), Size = Ui.Size(f.Size) }).ToList();
     }
 }

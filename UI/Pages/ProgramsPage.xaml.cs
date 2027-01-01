@@ -103,4 +103,23 @@ public partial class ProgramsPage : UserControl
     }
 
     private async void OnRefresh(object sender, RoutedEventArgs e) => await LookAsync();
+
+    /// <summary>Nothing closes and nothing is lost: each program only gives back what it isn't using.</summary>
+    private async void OnFree(object sender, RoutedEventArgs e)
+    {
+        FreeButton.IsEnabled = false;
+        try
+        {
+            NowSection.Description = L.T("Freeing up memory…");
+            long freed = await Memory.GiveBackAsync(Memory.From(await Programs.OpenAsync(TimeSpan.FromMilliseconds(100))));
+            await LookAsync();
+            NowSection.Description = freed > 0 ? L.F($"{Ui.Size(freed)} of memory freed. Nothing was closed.") : L.T("There was almost nothing to free. Closing a program you aren't using helps more.");
+        }
+        catch (Exception ex)
+        {
+            Logger.Error("ProgramsPage::Free", ex);
+            NowSection.Description = L.T("Windows didn't answer. Try again.");
+        }
+        finally { FreeButton.IsEnabled = true; }
+    }
 }

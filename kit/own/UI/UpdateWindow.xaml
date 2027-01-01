@@ -10,6 +10,6 @@
         <TextBlock x:Name="Heading" Style="{StaticResource Text.DialogTitle}" />
         <ProgressBar x:Name="Bar" Style="{StaticResource Progress}" Height="10" Margin="0,18,0,0" AutomationProperties.Name="Download progress" />
         <TextBlock x:Name="Details" Style="{StaticResource Text.Muted}" Margin="0,8,0,0" TextWrapping="Wrap" />
-        <Button Style="{StaticResource Button.Secondary}" Content="Not now" HorizontalAlignment="Right" Margin="0,16,0,0" Click="OnSkip" />
+        <Button Style="{StaticResource Button.Secondary}" Content="Not now" HorizontalAlignment="Right" Margin="0,16,0,0" IsCancel="True" Click="OnSkip" />
     </StackPanel>
 </Window>

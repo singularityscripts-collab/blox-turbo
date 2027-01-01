@@ -24,6 +24,7 @@ public static partial class Programs
     {
         "Windows Defender", "Microsoft Security Client", "Avast", "AVG", "Avira", "Bitdefender", "ESET", "Kaspersky", "Malwarebytes", "McAfee",
         "Norton", "Symantec", "Panda Security", "Sophos", "Trend Micro", "F-Secure", "Comodo", "Webroot", "360", "PSafe", "TotalAV",
+        "G DATA", "Emsisoft", "DrWeb", "K7 Computing", "Quick Heal", "CheckPoint", "Fortinet", "SentinelOne", "CrowdStrike",
         "Diebold", "Topaz OFD", "GbPlugin", "Trusteer",   // What banks install.
     };
 
@@ -91,21 +92,84 @@ public static partial class Programs
     /// <summary>This person's processes, in one look: asking Windows by each name takes over a hundred. The memory is its own, not counting what it shares.</summary>
     private static List<(ProcessEntry Entry, TimeSpan Cpu, long Memory)> Running()
     {
-        using var self = Process.GetCurrentProcess();
-        int session = self.SessionId;
         var found = new List<(ProcessEntry, TimeSpan, long)>();
         foreach (var process in Process.GetProcesses())
             using (process)
             {
                 try
                 {
-                    if (process.SessionId == session && !Never.Contains(process.ProcessName))
+                    if (process.SessionId == Session && !Never.Contains(process.ProcessName))
                         found.Add((new ProcessEntry(process.Id, process.ProcessName, process.StartTime.ToUniversalTime()), process.TotalProcessorTime, Math.Min(process.WorkingSet64, process.PrivateMemorySize64)));
                 }
                 catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { }   // Ended, or it runs above us.
             }
         return found;
     }
+
+    /// <summary>This person's processes that were started by these, or by what these started. Windows remembers who started each one even after that one ends.</summary>
+    public static List<ProcessEntry> StartedBy(IEnumerable<(int Pid, DateTime StartedAt)> parents)
+    {
+        var found = new List<ProcessEntry>();
+        using var look = CreateToolhelp32Snapshot(2, 0);   // TH32CS_SNAPPROCESS
+        if (look.IsInvalid)
+            return found;
+        var all = new List<(int Pid, int Parent)>();
+        var one = new Running32 { Size = Marshal.SizeOf<Running32>() };
+        for (bool more = Process32First(look, ref one); more; more = Process32Next(look, ref one))
+            all.Add((one.Pid, one.Parent));
+        var children = all.ToLookup(p => p.Parent, p => p.Pid);
+        // Another program may have the number of one that ended, as after the PC restarts: what that one started isn't meant.
+        var todo = new Queue<(int Pid, DateTime StartedAt)>(parents.Where(p => children.Contains(p.Pid) && (Own(p.Pid) is not { } now || Math.Abs((now.StartedAt!.Value - p.StartedAt).TotalSeconds) <= 1)));
+        var seen = new HashSet<int>(todo.Select(p => p.Pid));
+        while (todo.TryDequeue(out var parent))
+            foreach (int pid in children[parent.Pid])
+                // Older than its parent: that one only got the number of the real one.
+                if (!seen.Contains(pid) && Own(pid) is { } child && child.StartedAt >= parent.StartedAt)
+                {
+                    seen.Add(pid);
+                    found.Add(child);
+                    todo.Enqueue((pid, child.StartedAt.Value));
+                }
+        return found;
+    }
+
+    /// <summary>One of this person's processes; null when it ended, or runs above us.</summary>
+    private static ProcessEntry? Own(int pid)
+    {
+        try
+        {
+            using var process = Process.GetProcessById(pid);
+            return process.SessionId == Session ? new ProcessEntry(pid, process.ProcessName, process.StartTime.ToUniversalTime()) : null;
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { return null; }
+    }
+
+    private static readonly int Session = OwnSession();
+
+    private static int OwnSession()
+    {
+        using var self = Process.GetCurrentProcess();
+        return self.SessionId;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct Running32
+    {
+        public int Size, Usage, Pid;
+        public nint Heap;
+        public int Module, Threads, Parent, Priority, Flags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string File;
+    }
+
+    private sealed class Snapshot() : SafeHandleZeroOrMinusOneIsInvalid(true)
+    {
+        protected override bool ReleaseHandle() => CloseHandle(handle);
+    }
+
+    [DllImport("kernel32.dll")] private static extern Snapshot CreateToolhelp32Snapshot(uint what, int pid);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "Process32FirstW")] private static extern bool Process32First(Snapshot look, ref Running32 one);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "Process32NextW")] private static extern bool Process32Next(Snapshot look, ref Running32 one);
+    [DllImport("kernel32.dll")] private static extern bool CloseHandle(nint handle);
 
     /// <summary>Whether a program shows a window now, minimized or not.</summary>
     public static bool HasWindowNow(string path) => Turbo.Pc.WindowOwners() is { } owners

@@ -1,5 +1,6 @@
 using System.Windows;
-
+using System.Windows.Automation;
+using System.Windows.Input;
 using BloxCode.Core;
 
 namespace BloxCode.UI;
@@ -35,6 +36,28 @@ public partial class MessageDialog : Window
         }
         else
             SecondaryButton.Content = secondary;
+
+        // What a screen reader says when the window opens; "Blox Code" alone wouldn't say what is being asked.
+        AutomationProperties.SetName(this, $"{title}\n{message}");
+        // The keyboard starts on the answer that Enter gives. On something that can't be undone, that is the way out.
+        Loaded += (_, _) => (danger && secondary is not null ? SecondaryButton : PrimaryButton).Focus();
+        PreviewKeyDown += OnKey;
+    }
+
+    /// <summary>A long text (release notes) scrolls with the keys too; the keyboard is on the buttons under it.</summary>
+    private void OnKey(object sender, KeyEventArgs e)
+    {
+        if (MessageScroll.ScrollableHeight <= 0 || InputBox.IsVisible)
+            return;
+        switch (e.Key)
+        {
+            case Key.Down: MessageScroll.LineDown(); break;
+            case Key.Up: MessageScroll.LineUp(); break;
+            case Key.PageDown: MessageScroll.PageDown(); break;
+            case Key.PageUp: MessageScroll.PageUp(); break;
+            default: return;
+        }
+        e.Handled = true;
     }
 
     public static void Show(Window? owner, string title, string message) =>
@@ -65,6 +88,11 @@ public partial class MessageDialog : Window
         var dialog = new MessageDialog(owner, title, message, yes, L.T("Cancel"), false);
         dialog.InputBox.Visibility = Visibility.Visible;
         dialog.InputBox.Text = initial;
+        AutomationProperties.SetName(dialog.InputBox, title);
+        // Nothing written would close it as if it had been cancelled.
+        void Ready() => dialog.PrimaryButton.IsEnabled = dialog.InputBox.Text.Trim().Length > 0;
+        dialog.InputBox.TextChanged += (_, _) => Ready();
+        Ready();
         dialog.Loaded += (_, _) => { dialog.InputBox.Focus(); dialog.InputBox.SelectAll(); };
         return dialog.ShowDialog() == true && dialog.InputBox.Text.Trim() is { Length: > 0 } text ? text : null;
     }

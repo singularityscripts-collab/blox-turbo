@@ -9,6 +9,9 @@ namespace BloxCode.Core;
 /// </summary>
 public abstract class Tweak(string key, string title, string description)
 {
+    /// <summary>About the game itself, more than about how heavy Windows is.</summary>
+    public bool ForPlaying { get; init; }
+
     public string Key => key;
     /// <summary>In English; the page translates it.</summary>
     public string Title => title;
@@ -124,8 +127,11 @@ public abstract class Tweak(string key, string title, string description)
         new RegistryTweak("recording", L.K("No recording in the background"), L.K("The Xbox Game Bar stops recording what you play all the time. Recording by hand still works."),
             @"Software\Microsoft\Windows\CurrentVersion\GameDVR", "HistoricalCaptureEnabled", on: 0, off: 1, standard: 0),
         new RegistryTweak("gamemode", L.K("Windows' Game Mode"), L.K("Windows holds back updates and other work while a game is in front."),
-            @"Software\Microsoft\GameBar", "AutoGameModeEnabled", on: 1, off: 0, standard: 1),
+            @"Software\Microsoft\GameBar", "AutoGameModeEnabled", on: 1, off: 0, standard: 1) { ForPlaying = true },
         new PowerTweak("power", L.K("Best performance all the time"), L.K("The PC stops holding back to save power. On a laptop the battery lasts less and the fan runs more.")),
+        new SuggestionsTweak("suggestions", L.K("No suggestions or apps that install themselves"), L.K("Windows stops downloading apps nobody asked for and showing tips and offers.")),
+        new StickyKeysTweak("stickykeys", L.K("Shift five times does nothing"), L.K("Tapping Shift in the game no longer opens the Sticky Keys window.")) { ForPlaying = true },
+        new MouseTweak("mouse", L.K("Mouse without acceleration"), L.K("The camera turns the same for the same movement of your hand, fast or slow. It takes a while to get used to.")) { ForPlaying = true },
     };
 
     public static void UndoAll()
@@ -143,6 +149,11 @@ public sealed class RegistryTweak(string key, string title, string description, 
     protected override string Default => standard.ToString();
 
     protected override string? Read()
+    {
+        return Read(path, name);
+    }
+
+    internal static string? Read(string path, string name)
     {
         using var folder = Turbo.User.OpenSubKey(path);
         // Windows keeps a number here. Something else, left by another program, is written down with its kind, to go back as it was.
@@ -174,6 +185,17 @@ public sealed class RegistryTweak(string key, string title, string description, 
 
     protected override bool Write(string? value)
     {
+        if (!Write(path, name, value))
+            return false;
+        // WM_SETTINGCHANGE: whoever shows it, shows it now. Only for what is seen, as every window answers by drawing
+        // itself again; and from another thread, as one that is stuck would hold this one.
+        if (seen && !Paths.IsXdg)
+            Task.Run(() => SendMessageTimeout(0xFFFF, 0x1A, 0, "ImmersiveColorSet", 2, 500, out _));   // SMTO_ABORTIFHUNG
+        return true;
+    }
+
+    internal static bool Write(string path, string name, string? value)
+    {
         try
         {
             using var folder = Turbo.User.CreateSubKey(path);
@@ -183,10 +205,6 @@ public sealed class RegistryTweak(string key, string title, string description, 
                 folder.SetValue(name, known.Value, known.Kind);
             else
                 return false;
-            // WM_SETTINGCHANGE: whoever shows it, shows it now. Only for what is seen, as every window answers by drawing
-            // itself again; and from another thread, as one that is stuck would hold this one.
-            if (seen && !Paths.IsXdg)
-                Task.Run(() => SendMessageTimeout(0xFFFF, 0x1A, 0, "ImmersiveColorSet", 2, 500, out _));   // SMTO_ABORTIFHUNG
             return true;
         }
         catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException or IOException)
@@ -200,37 +218,88 @@ public sealed class RegistryTweak(string key, string title, string description, 
     private static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr first, string second, uint how, uint milliseconds, out IntPtr result);
 }
 
+/// <summary>
+/// Windows' suggestions: apps that install themselves, and tips and offers in Start, in Settings and after updates.
+/// The list of values comes from Win11Debloat, by Raphire (MIT, see Resources/ThirdParty.txt).
+/// </summary>
+public sealed class SuggestionsTweak(string key, string title, string description) : Tweak(key, title, description)
+{
+    private const string Current = @"Software\Microsoft\Windows\CurrentVersion\", Delivery = Current + "ContentDeliveryManager", Unset = "-";
+    public static IReadOnlyList<(string Path, string Name)> Values { get; } = new[]
+    {
+        (Delivery, "SilentInstalledAppsEnabled"), (Delivery, "PreInstalledAppsEnabled"), (Delivery, "OemPreInstalledAppsEnabled"),
+        (Delivery, "SystemPaneSuggestionsEnabled"), (Delivery, "SubscribedContent-338388Enabled"),   // Start.
+        (Delivery, "SoftLandingEnabled"), (Delivery, "SubscribedContent-338389Enabled"),   // Tips.
+        (Delivery, "SubscribedContent-338393Enabled"), (Delivery, "SubscribedContent-353694Enabled"), (Delivery, "SubscribedContent-353696Enabled"),   // Settings.
+        (Delivery, "SubscribedContent-310093Enabled"), (Current + "UserProfileEngagement", "ScoobeSystemSettingEnabled"),   // "Let's finish setting up", after updates.
+    };
+
+    private static string Each(string side) => string.Join('|', Values.Select(_ => side));
+    protected override string OnValue => Each("0");
+    protected override string OffValue => Each("1");
+    protected override bool AlwaysThere => true;
+
+    // A text with a bar in it, which only another program would leave there, would be taken for two values.
+    protected override string? Read() => string.Join('|', Values.Select(v => RegistryTweak.Read(v.Path, v.Name)?.Replace("|", "") ?? Unset));
+
+    protected override bool Write(string? value)
+    {
+        if (value?.Split('|') is not { } sides || sides.Length != Values.Count)
+            return false;
+        bool all = true;
+        foreach (var ((path, name), side) in Values.Zip(sides))
+            if ((RegistryTweak.Read(path, name) ?? Unset) != side)
+                all &= RegistryTweak.Write(path, name, side == Unset ? null : side);
+        return all;
+    }
+
+    /// <summary>Each value on its own: changing one in Windows' settings doesn't keep the others from going back.</summary>
+    protected override string? Back(Original original, string? now) =>
+        original.Before?.Split('|') is { } before && original.Ours?.Split('|') is { } ours && now?.Split('|') is { } here && before.Length == here.Length && ours.Length == here.Length
+            ? string.Join('|', here.Select((h, i) => h == ours[i] ? before[i] : h)) : now;
+}
+
+/// <summary>A setting that Windows is asked about and told by a call, so that it counts at once.</summary>
+public abstract class CallTweak(string key, string title, string description) : Tweak(key, title, description)
+{
+    protected const int Keep = 3;   // SPIF_UPDATEINIFILE | SPIF_SENDCHANGE
+    private string? _pretend;   // In a test folder the screen, the mouse and the keyboard are the real PC's.
+
+    protected abstract string? Ask();
+    protected abstract bool Tell(string value);
+
+    protected sealed override bool AlwaysThere => true;
+    public sealed override bool IsAvailable => Paths.IsXdg || Read() is not null;
+    protected sealed override string? Read() => Paths.IsXdg ? _pretend : Ask();
+
+    protected sealed override bool Write(string? value)
+    {
+        value ??= OffValue;
+        if (!Paths.IsXdg)
+            return Tell(value);
+        _pretend = value;
+        return true;
+    }
+}
+
 /// <summary>"Animation effects" in Windows' settings: the menus' and the windows' own.</summary>
-public sealed class AnimationTweak(string key, string title, string description) : Tweak(key, title, description)
+public sealed class AnimationTweak(string key, string title, string description) : CallTweak(key, title, description)
 {
     protected override string OnValue => "0/0";
     protected override string OffValue => "1/1";
-    protected override bool AlwaysThere => true;
-    private static string? _pretend;   // In a test folder the screen is the real PC's.
 
-    protected override string? Read()
+    protected override string? Ask()
     {
-        if (Paths.IsXdg)
-            return _pretend;
         var window = new AnimationInfo { Size = 8 };
         return SystemParametersInfo(0x1042, 0, out int content, 0) && SystemParametersInfo(0x48, 8, ref window, 0)
             ? $"{(content != 0 ? 1 : 0)}/{(window.Animate != 0 ? 1 : 0)}" : null;
     }
 
-    protected override bool Write(string? value)
+    protected override bool Tell(string value)
     {
-        value ??= OffValue;
-        if (Paths.IsXdg)
-        {
-            _pretend = value;
-            return true;
-        }
-        const int keep = 3;   // SPIF_UPDATEINIFILE | SPIF_SENDCHANGE
         var window = new AnimationInfo { Size = 8, Animate = value.EndsWith('1') ? 1 : 0 };
-        return SystemParametersInfo(0x1043, 0, value.StartsWith('1') ? 1 : 0, keep) & SystemParametersInfo(0x49, 8, ref window, keep);
+        return SystemParametersInfo(0x1043, 0, value.StartsWith('1') ? 1 : 0, Keep) & SystemParametersInfo(0x49, 8, ref window, Keep);
     }
-
-    public override bool IsAvailable => Read() is not null || Paths.IsXdg;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct AnimationInfo { public int Size, Animate; }
@@ -238,6 +307,60 @@ public sealed class AnimationTweak(string key, string title, string description)
     [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")] private static extern bool SystemParametersInfo(int what, int size, out int value, int how);
     [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")] private static extern bool SystemParametersInfo(int what, int size, nint value, int how);
     [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")] private static extern bool SystemParametersInfo(int what, int size, ref AnimationInfo value, int how);
+}
+
+/// <summary>
+/// The shortcut that opens Sticky Keys. Only its bit changes, as in Sophia Script, by farag2 (MIT, see
+/// Resources/ThirdParty.txt): whoever needs Sticky Keys keeps it, and its options.
+/// </summary>
+public sealed class StickyKeysTweak(string key, string title, string description) : CallTweak(key, title, description)
+{
+    private const int Shortcut = 4;
+    protected override string OnValue => "0";
+    protected override string OffValue => "1";
+
+    public static int With(int flags, bool shortcut) => shortcut ? flags | Shortcut : flags & ~Shortcut;
+
+    protected override string? Ask()
+    {
+        var keys = new Keys { Size = 8 };
+        return SystemParametersInfo(0x3A, 8, ref keys, 0) ? (keys.Flags & Shortcut) != 0 ? "1" : "0" : null;
+    }
+
+    protected override bool Tell(string value)
+    {
+        var keys = new Keys { Size = 8 };
+        if (!SystemParametersInfo(0x3A, 8, ref keys, 0))
+            return false;
+        keys.Flags = With(keys.Flags, value == "1");
+        return SystemParametersInfo(0x3B, 8, ref keys, Keep);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Keys { public int Size, Flags; }
+
+    [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")] private static extern bool SystemParametersInfo(int what, int size, ref Keys value, int how);
+}
+
+/// <summary>"Enhance pointer precision" off. The three numbers are the ones Sophia Script, by farag2, uses (MIT, see Resources/ThirdParty.txt).</summary>
+public sealed class MouseTweak(string key, string title, string description) : CallTweak(key, title, description)
+{
+    protected override string OnValue => "0/0/0";
+    protected override string OffValue => "6/10/1";
+
+    protected override string? Ask()
+    {
+        var numbers = new int[3];
+        return SystemParametersInfo(0x03, 0, numbers, 0) ? string.Join('/', numbers) : null;
+    }
+
+    protected override bool Tell(string value)
+    {
+        var numbers = value.Split('/').Select(n => int.TryParse(n, out int number) ? number : -1).ToArray();
+        return numbers.Length == 3 && !numbers.Contains(-1) && SystemParametersInfo(0x04, 0, numbers, Keep);
+    }
+
+    [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW")] private static extern bool SystemParametersInfo(int what, int size, [In, Out] int[] value, int how);
 }
 
 /// <summary>A high performance plan where there is one, and "Best performance" in Windows' power mode where there isn't.</summary>

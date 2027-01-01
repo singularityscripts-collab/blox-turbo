@@ -35,6 +35,7 @@ public sealed class TunedProgram
     public string Name { get; set; } = "";
     public DateTime StartedAt { get; set; }
     public ProcessTuning Before { get; set; } = new(ProcessTuning.Normal, null, 0, 0);
+    public ProcessTuning? Ours { get; set; }
 }
 
 public sealed class TurboData
@@ -44,12 +45,11 @@ public sealed class TurboData
     /// <summary>What Windows wouldn't let go back at the time, as the plug's power mode while on battery.</summary>
     public Original? PowerLater { get; set; }
     public bool PlayPower { get; set; } = true;
+    public bool PlayMemory { get; set; } = true;
     public bool Reopen { get; set; } = true;
     /// <summary>By the program's file: what to do with it while playing. Those not here step back.</summary>
     public Dictionary<string, PlayRole> Roles { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public List<FrameReading> Readings { get; set; } = new();
-    public DateTime? CleanedAt { get; set; }
-    public long CleanedBytes { get; set; }
 }
 
 public static class Turbo

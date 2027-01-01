@@ -156,3 +156,26 @@ public sealed class Leave(Action how) : IDisposable
 {
     public void Dispose() => how();
 }
+
+/// <summary>Nothing of the real PC is asked for its memory.</summary>
+public sealed class FakeMemory : IMemory
+{
+    public readonly List<string> Trimmed = new();
+    public long Gives = 300L << 20;
+    private long _free = 1L << 30;
+
+    public long? Free() => _free;
+
+    public bool Trim(ProcessEntry process)
+    {
+        Trimmed.Add(process.Name);
+        _free += Gives;
+        return true;
+    }
+}
+
+/// <summary>Told at once, on the same thread.</summary>
+public sealed class Now(Action what) : IProgress<(long Files, long Bytes)>
+{
+    public void Report((long Files, long Bytes) value) => what();
+}

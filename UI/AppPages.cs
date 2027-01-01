@@ -36,7 +36,7 @@ public static class AppPages
         AppDomain.CurrentDomain.UnhandledException += (_, _) => PlayMode.Stop();   // Falling, it still gives everything back.
         Microsoft.Win32.SystemEvents.PowerModeChanged += async (_, e) =>
         {
-            if (e.Mode != Microsoft.Win32.PowerModes.StatusChange || Turbo.Data.PowerLater is null)
+            if (e.Mode == Microsoft.Win32.PowerModes.Suspend || Turbo.Data.PowerLater is null)
                 return;
             await Task.Run(Power.Settle);
             PlayTimer.Tell();

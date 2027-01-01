@@ -5,8 +5,8 @@ namespace BloxCode.Core;
 
 public enum AppTheme { System, Light, Dark }
 
-/// <summary>Blox Code's two looks: an assembly manual, or a level of Bit's game.</summary>
-public enum AppStyle { Manual, Fase }
+/// <summary>Blox Code's looks: an assembly manual, or a level of Bit's game. Virada is only there, but its name comes in Blox Code's settings.</summary>
+public enum AppStyle { Manual, Fase, Virada }
 
 public enum AccentColor { Mint, Sky, Violet, Rose, Amber }
 
@@ -76,10 +76,14 @@ public static class Store
     {
         (Settings, var how) = TryRead<Settings>(Paths.SettingsFile);
         SettingsHeld = how == Reading.Held;
+        Settings.Style = Offered(Settings.Style);
         State = Read<State>(Paths.StateFile);
         if (how == Reading.Missing)
             TakeLookFromBloxCode(Path.Combine(Path.GetDirectoryName(Paths.Config)!, Paths.IsXdg ? "bloxcode" : "BloxCode", "Settings.json"));
     }
+
+    /// <summary>The New Year's Eve look is only Blox Code's. It is a dress of the level, so that is the one that comes here.</summary>
+    private static AppStyle Offered(AppStyle style) => style == AppStyle.Virada ? AppStyle.Fase : style;
 
     /// <summary>The first time, it looks like the Blox Code on this PC.</summary>
     public static void TakeLookFromBloxCode(string file)
@@ -87,6 +91,7 @@ public static class Store
         if (!File.Exists(file))
             return;
         var theirs = Read<Settings>(file, keepDamaged: false);
+        theirs.Style = Offered(theirs.Style);
         theirs.FrameBackdrop = WindowBackdrop.Off;
         theirs.AutoUpdate = true;   // A choice about Blox Code, not about this app.
         Settings = theirs;

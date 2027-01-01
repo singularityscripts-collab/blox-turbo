@@ -25,7 +25,7 @@ public partial class HomePage : UserControl
         _window = window;
         InitializeComponent();
         Localizer.Apply(this);
-        (PlayPower.IsChecked, Reopen.IsChecked) = (Turbo.Data.PlayPower, Turbo.Data.Reopen);
+        (PlayPower.IsChecked, PlayMemory.IsChecked, Reopen.IsChecked) = (Turbo.Data.PlayPower, Turbo.Data.PlayMemory, Turbo.Data.Reopen);
         PowerRow.Visibility = Power.Best() is null ? Visibility.Collapsed : Visibility.Visible;
         ProgramList.Children.Add(Ui.Note(L.T("Looking…")));
         ShowPlaying();
@@ -128,7 +128,7 @@ public partial class HomePage : UserControl
         PlayText.Text = News?.Invoke() ?? "";
         Motion.Show(PlayBox, PlayText.Text.Length > 0);
         Motion.Show(PlayTick, on, atOnce: true);
-        ProgramList.IsEnabled = !on;
+        ProgramList.IsEnabled = PlayPower.IsEnabled = PlayMemory.IsEnabled = !on;   // They only count at the start.
         _window.RefreshStatus();
     }
 
@@ -150,8 +150,12 @@ public partial class HomePage : UserControl
             // Only the ones on the list: nothing is touched that the person didn't see.
             var seen = (_programs ?? new()).Select(p => p.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var did = await Task.Run(async () => await PlayMode.StartAsync((await Programs.OpenAsync(TimeSpan.FromMilliseconds(100))).Where(p => p.HasWindow && seen.Contains(p.Path)).ToList()));
-            if (!PlayMode.IsOn)   // Stopped meanwhile.
+            if (!PlayMode.IsOn)   // Stopped meanwhile, or not even started.
+            {
+                if (!Turbo.Saved)
+                    AppPages.Refused(_window);
                 return;
+            }
             bool plug = !did.Power && Turbo.Pc.OnBattery && Turbo.Data.Playing is { } play && (play.PowerWaits || play.PowerOurs is not null);
             News = () => Tell(did, plug);
             PlayTimer.Start();
@@ -175,6 +179,8 @@ public partial class HomePage : UserControl
             did.Add(start.SteppedBack == 1 ? L.T("1 program stepped back") : L.F($"{start.SteppedBack} programs stepped back"));
         if (start.Closed > 0)
             did.Add(start.Closed == 1 ? L.T("1 program closed") : L.F($"{start.Closed} programs closed"));
+        if (start.Freed > 0)
+            did.Add(L.F($"{Ui.Size(start.Freed)} of memory freed"));
         string text = did.Count > 0 ? L.F($"Ready: {string.Join(", ", did)}.") : L.T("Ready. There was little to change.");
         if (start.StillOpen.Count > 0)
             text += " " + L.F($"Still open: {string.Join(", ", start.StillOpen)}. Look there, it may be asking you something.");
@@ -188,7 +194,7 @@ public partial class HomePage : UserControl
         if (!_ready)
             return;
         lock (Turbo.Gate)
-            (Turbo.Data.PlayPower, Turbo.Data.Reopen) = (PlayPower.IsChecked == true, Reopen.IsChecked == true);
+            (Turbo.Data.PlayPower, Turbo.Data.PlayMemory, Turbo.Data.Reopen) = (PlayPower.IsChecked == true, PlayMemory.IsChecked == true, Reopen.IsChecked == true);
         Turbo.Save();
     }
 

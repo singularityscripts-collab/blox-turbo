@@ -144,7 +144,7 @@ public partial class SpacePage : UserControl
         _folder = folder;
         FolderSection.Visibility = FileSection.Visibility = Visibility.Visible;
         FolderSection.Title = L.T("Folders");
-        FolderSection.Description = $"{folder.Path}  ·  {Ui.Size(folder.Size)}";
+        FolderSection.Description = $"{Ui.Size(folder.Size)}  ·  {folder.Path}";
         UpButton.Visibility = folder.Parent is null ? Visibility.Collapsed : Visibility.Visible;
         FolderList.Children.Clear();
         bool deep = folder.Folders.Take(20).Any(f => f.Folders.Count > 0);

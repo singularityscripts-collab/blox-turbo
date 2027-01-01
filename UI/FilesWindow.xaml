@@ -23,9 +23,11 @@
                 <ItemsControl.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
-                        <DockPanel Margin="0,3,12,3">
+                        <DockPanel Margin="0,3,12,3" Background="Transparent" ToolTip="{Binding Path}">
                             <TextBlock DockPanel.Dock="Right" Text="{Binding Size}" Style="{StaticResource Text.Muted}" Margin="16,0,0,0" />
-                            <TextBlock Text="{Binding Path}" ToolTip="{Binding Path}" TextTrimming="CharacterEllipsis" />
+                            <!-- The name first: cut at its end, a long path would hide just what says which file it is. -->
+                            <TextBlock DockPanel.Dock="Left" Text="{Binding Name}" MaxWidth="300" TextTrimming="CharacterEllipsis" Margin="0,0,12,0" />
+                            <TextBlock Text="{Binding Folder}" Style="{StaticResource Text.Muted}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
                         </DockPanel>
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>

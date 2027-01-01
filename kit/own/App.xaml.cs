@@ -98,6 +98,12 @@ public partial class App : Application
             Shutdown();
             return;
         }
+        if (!first)
+        {
+            // What was read at the start is from before the other copy's last changes: written back, it would undo them.
+            Store.Load();
+            AppPages.Prepare();
+        }
 
         First?.Invoke();
         if (quiet)

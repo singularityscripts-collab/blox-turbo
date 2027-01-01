@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 
 namespace BloxCode.Core;
 
@@ -176,6 +177,7 @@ public static class Cleaner
                 busy++;
                 continue;
             }
+            bool checkedAlready = false;
             if (place.Whole && file.Path.IndexOf(Path.DirectorySeparatorChar, root.Length + 1) is > 0 and var end)
             {
                 string folder = file.Path[..end];
@@ -186,6 +188,7 @@ public static class Cleaner
                     busy++;
                     continue;
                 }
+                checkedAlready = true;
             }
             bool locked = false;
             var now = new FileInfo(file.Path);
@@ -193,6 +196,12 @@ public static class Cleaner
             {
                 if (!now.Exists || Describe(now) != file || Linked(now.Directory, root))
                     continue;
+                // Some programs let what they have open be deleted under them. It is in use all the same: it stays.
+                if (!checkedAlready && !IsFree(now))
+                {
+                    busy++;
+                    continue;
+                }
                 locked = now.IsReadOnly;
                 if (locked)
                     now.IsReadOnly = false;
@@ -221,18 +230,31 @@ public static class Cleaner
     {
         try
         {
-            foreach (var file in Files(new DirectoryInfo(folder), "*", Within))
-            {
-                if (!shown.Contains(file))
-                    return false;
-                // Refused while anyone has it open, or runs it.
-                bool locked = File.GetAttributes(file.Path).HasFlag(FileAttributes.ReadOnly);
-                using var _ = new FileStream(file.Path, FileMode.Open, locked ? FileAccess.Read : FileAccess.ReadWrite, FileShare.None, bufferSize: 0);
-            }
-            return true;
+            return new DirectoryInfo(folder).EnumerateFiles("*", Within).All(file => shown.Contains(Describe(file)) && IsFree(file));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
     }
+
+    /// <summary>
+    /// Nobody has it open, nor runs it. Asked only for leave to delete it: opened to be read, an antivirus looks inside each
+    /// one first, which takes some thirty times longer than deleting it.
+    /// </summary>
+    private static bool IsFree(FileInfo file)
+    {
+        using var handle = CreateFile(file.FullName.StartsWith(@"\\") ? file.FullName : @"\\?\" + file.FullName, 0x10000, 0, 0, 3, 0x200000, 0);   // DELETE, shared with nobody, itself when it is a link
+        if (handle.IsInvalid)
+            return false;
+        if (file.IsReadOnly)
+            return true;   // Windows would say no for that alone.
+        // A program that runs, or a piece of one, doesn't count as open: marking it says so. The mark goes at once.
+        byte mark = 1, none = 0;
+        return SetFileInformationByHandle(handle, 4, ref mark, 1) && SetFileInformationByHandle(handle, 4, ref none, 1);   // FileDispositionInfo
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "CreateFileW")]
+    private static extern SafeFileHandle CreateFile(string name, uint access, uint share, nint security, uint creation, uint flags, nint template);
+    [DllImport("kernel32.dll")]
+    private static extern bool SetFileInformationByHandle(SafeFileHandle file, int kind, ref byte value, int size);
 
     /// <summary>A folder on the way that became a link since the search.</summary>
     private static bool Linked(DirectoryInfo? folder, string root)

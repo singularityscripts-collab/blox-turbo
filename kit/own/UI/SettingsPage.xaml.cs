@@ -76,7 +76,7 @@ public partial class SettingsPage : UserControl
 
     private async void OnCheck(object sender, RoutedEventArgs e)
     {
-        CheckButton.IsEnabled = false;
+        using var busy = CheckButton.Busy();
         try
         {
             if (await Updater.CheckAsync(App.Http, TimeSpan.FromSeconds(15), CancellationToken.None) is not { } update)
@@ -91,7 +91,6 @@ public partial class SettingsPage : UserControl
             Logger.Warn("SettingsPage::Check", ex.Message);
             MessageDialog.Show(_window, L.T("Couldn't check for updates"), Updater.Explain(ex));
         }
-        finally { CheckButton.IsEnabled = true; }
     }
 
     private void OnInstall(object sender, RoutedEventArgs e)
@@ -100,6 +99,7 @@ public partial class SettingsPage : UserControl
         {
             Installer.Install(desktopShortcut: true);
             InstallButton.Visibility = Visibility.Collapsed;
+            UninstallButton.Visibility = Installer.IsInstalled ? Visibility.Visible : Visibility.Collapsed;
             MessageDialog.Show(_window, L.T("Installed"), L.T("It is in the Start menu and on the desktop now."));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

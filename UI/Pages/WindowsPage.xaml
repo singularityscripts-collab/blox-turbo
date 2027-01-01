@@ -8,12 +8,21 @@
             <ui:Section Title="Lighter Windows">
                 <ui:RowsPanel x:Name="Rows" />
             </ui:Section>
+            <ui:Section Title="For playing better">
+                <ui:RowsPanel x:Name="PlayRows" />
+            </ui:Section>
             <ui:Section x:Name="UndoSection" Title="Undo everything" Description="Puts back every setting and program that opens with Windows as it was before Blox Turbo.">
                 <ui:Section.Actions>
                     <Button x:Name="UndoButton" Style="{StaticResource Button.Secondary}" Content="Undo everything" Click="OnUndo" />
                 </ui:Section.Actions>
             </ui:Section>
             <ui:Section Title="What it never touches" Description="The antivirus, Windows' updates and the registry's insides. Programs that promise miracles there usually break something." />
+            <ui:Section Title="Open source" Description="Part of this app comes from these projects, all with the MIT license. Thank you to the people who made them.">
+                <ui:Section.Actions>
+                    <Button Style="{StaticResource Button.Secondary}" Content="Read the licenses" Click="OnLicenses" />
+                </ui:Section.Actions>
+                <StackPanel x:Name="CreditList" Margin="0,8,0,0" />
+            </ui:Section>
         </ui:PagePanel>
     </ScrollViewer>
 </UserControl>

@@ -42,7 +42,7 @@ public static class Checkup
         if (pc.PowerSaverPlan)
             Add("plan", true, L.T("Windows is saving power"), L.T("The power saver plan holds the processor back."), page: "Windows");
         if (pc.CpuLimit is < 0.75 && pc is { OnBattery: false, BatterySaver: false, PowerSaverPlan: false })   // Those hold it back too, and were said already.
-            Add("limit", true, L.F($"The processor is held at {pc.CpuLimit * 100:0}% of its speed"), L.T("It is usually heat. Clean the fans and keep the laptop on a hard surface."), page: "Health");
+            Add("limit", true, L.F($"The processor is held at {pc.CpuLimit * 100:0}% of its speed"), L.T("It is usually heat: clean the fans and keep the laptop on a hard surface. A power setting of Windows can also do it."), page: "Health");
         if (pc.DiskFree is { } free && pc.DiskTotal is > 0 and var size)
         {
             // A part of the drive, up to a point: 45 GB free on a big one are enough for Windows.
@@ -60,8 +60,9 @@ public static class Checkup
                 Add("ram", false, L.F($"This PC has {Gb(total)} of memory"), L.T("It is little for today's games. More memory helps more than any setting."));
         }
         if (pc.CpuBusy is > 0.5)
-            Add("cpu", true, L.F($"The processor is {pc.CpuBusy * 100:0}% busy, with no game open"),
-                pc.Busiest is { Cpu: > 0.1 } busy ? L.F($"Most of it is {busy.Name}.") : L.T("It may be an update or a scan. Wait a few minutes and look again."), page: "Programs");
+            Add("cpu", true, L.F($"The processor is {pc.CpuBusy * 100:0}% busy, with Roblox closed"),
+                // Windows' own work isn't among the programs: one with a small part of it isn't the reason.
+                pc.Busiest is { Cpu: > 0.1 } busy && busy.Cpu > pc.CpuBusy / 3 ? L.F($"The one using the most is {busy.Name}.") : L.T("It may be an update or a scan. Wait a few minutes and look again."), page: "Programs");
         if (pc.HardDisk == true)
             Add("hdd", false, L.T("Windows is on a hard disk"), L.T("An SSD is the change that most speeds up an old PC."));
         if (pc.StartupPrograms > 6)
@@ -89,7 +90,8 @@ public static class Checkup
             var drive = new DriveInfo(Path.GetPathRoot(Environment.SystemDirectory)!);
             var plan = Turbo.Pc.ActivePowerPlan();
             var busiest = programs.MaxBy(p => p.Cpu);
-            bool playing = Turbo.Pc.Processes(PlayMode.Player).Any(p => Turbo.Pc.WindowOwners()?.Contains(p.Pid) == true);
+            var owners = Turbo.Pc.WindowOwners();
+            bool playing = Turbo.Pc.Processes(PlayMode.Player).Any(p => owners?.Contains(p.Pid) == true);
             return new PcFacts
             {
                 MemoryTotal = known ? (long)memory.TotalPhys : null,

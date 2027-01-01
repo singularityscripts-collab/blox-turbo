@@ -71,6 +71,7 @@ public sealed class Space
                         top.Dequeue();
                 }
             }
+            catch (Win32Exception ex) when (node.Parent is null) { throw new IOException(ex.Message, ex); }   // Nothing of it can be seen.
             catch (Win32Exception) { space.Skipped++; }
             node.Size = node.Loose;
             foreach (string name in inside)
@@ -85,6 +86,9 @@ public sealed class Space
         }
 
         Look(root, space.Root);
+        // Taken out in the middle, all that was left to see was refused: what was found isn't how it is.
+        if (space.Skipped > 0 && !Directory.Exists(root))
+            throw new IOException(new Win32Exception(3).Message);   // ERROR_PATH_NOT_FOUND
         space.Biggest.AddRange(top.UnorderedItems.OrderByDescending(i => i.Priority).Select(i => i.Element));
         progress?.Report((space.Files, bytes));
         return space;

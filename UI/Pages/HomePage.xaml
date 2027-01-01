@@ -20,6 +20,9 @@
                         <ui:SettingRow x:Name="PowerRow" Title="More speed" Description="The fastest power mode while you play. It isn't used on battery.">
                             <ui:SettingRow.Actions><CheckBox x:Name="PlayPower" Style="{StaticResource Toggle}" Checked="OnToggle" Unchecked="OnToggle" /></ui:SettingRow.Actions>
                         </ui:SettingRow>
+                        <ui:SettingRow Title="Free up memory" Description="The programs that step back give back the memory they aren't using.">
+                            <ui:SettingRow.Actions><CheckBox x:Name="PlayMemory" Style="{StaticResource Toggle}" Checked="OnToggle" Unchecked="OnToggle" /></ui:SettingRow.Actions>
+                        </ui:SettingRow>
                         <ui:SettingRow Title="Open again what it closed" Description="When you finish playing.">
                             <ui:SettingRow.Actions><CheckBox x:Name="Reopen" Style="{StaticResource Toggle}" Checked="OnToggle" Unchecked="OnToggle" /></ui:SettingRow.Actions>
                         </ui:SettingRow>

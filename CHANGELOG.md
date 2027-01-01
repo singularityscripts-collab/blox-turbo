@@ -1,5 +1,37 @@
 # Log de atualizações do Blox Turbo
 
+## 1.4.0 — Mais memória para o jogo
+
+### Novo
+
+- **Liberar memória:** ao preparar o PC, os programas que dão passagem devolvem a memória que não estão usando. Nada é
+  fechado. Também tem um botão na aba Programas, e dá para desligar.
+- **Sem sugestões nem apps que se instalam sozinhos:** o Windows para de baixar apps que ninguém pediu e de mostrar
+  dicas e ofertas.
+- **Shift cinco vezes não faz nada:** chega daquela janela das Teclas de Aderência no meio do jogo.
+- **Mouse sem aceleração:** a câmera gira igual para o mesmo movimento da mão.
+- **Código aberto:** na aba Windows, os projetos de onde veio parte disso, com os autores e as licenças.
+- O botão "Desfazer tudo" desfaz os ajustes novos também.
+
+### Consertado
+
+- **Vou jogar:** se não der para anotar como o PC estava (disco cheio, por exemplo), nada é fechado nem mudado, e o
+  programa avisa.
+- **Programas que perguntam se você quer salvar** e fecham depois da resposta também abrem de novo no fim do jogo.
+- **Quando tudo volta ao normal,** o que um programa mudou sozinho durante o jogo fica, e o que foi aberto nesse meio
+  tempo não continua devagar.
+- **Limpar:** arquivo em uso fica sempre, até o de programas que deixavam apagar, e a limpeza da pasta temporária ficou muito mais rápida.
+- **Espaço:** um pendrive tirado no meio mostra o motivo, em vez de "0 arquivos".
+- **Diagnóstico:** não culpa mais um programa que usa pouco, e diz "com o Roblox fechado" em vez de "sem nenhum jogo".
+- **Notebook:** a energia que esperava a tomada volta também quando o PC acorda.
+- **Abrir o programa de novo logo depois de fechar** não desfaz mais a sua última mudança.
+- **Blox Code no estilo Virada do Ano:** o programa não copia mais um visual quebrado dele.
+- **Procurar atualização duas vezes** não baixa mais duas vezes.
+
+### Interface
+
+- **Ver os arquivos:** o nome do arquivo vem primeiro, e não some mais quando o caminho é comprido.
+
 ## 1.3.0 — As telas se mexem
 
 ### Animações

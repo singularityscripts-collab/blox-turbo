@@ -19,7 +19,7 @@ jobs:
         with:
           dotnet-version: '10.0.x'
       - name: Tests (in a throwaway folder)
-        run: dotnet run --project tests -- C W S P T E H D L
+        run: dotnet run --project tests -- C W S P T E H D L M R
       - name: The tag is the app's version
         if: startsWith(github.ref, 'refs/tags/v')
         shell: bash

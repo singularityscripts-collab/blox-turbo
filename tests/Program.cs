@@ -507,6 +507,104 @@ await Check("W11", "um plano rápido que apareceu depois não prende o modo de e
     Tweak.UndoAll();
     Expect(pc.Active == FakePc.Balanced && modes.Plug == Guid.Empty && modes.Battery == saving && !power.IsChanged, "both");
 });
+await Check("W12", "sugestões do Windows: cada valor volta ao seu, e o que a pessoa mudou no meio fica", async () =>
+{
+    Pc();
+    var tweak = Tweak.All.First(t => t.Key == "suggestions");
+    var (path, name) = SuggestionsTweak.Values[0];
+    var (path2, name2) = SuggestionsTweak.Values[3];
+    using var key = Turbo.User.CreateSubKey(path);
+    key.SetValue(name, 1);
+    key.SetValue(name2, 0);   // This one was off already.
+    Expect(tweak.Set(true) && tweak.IsOn, "didn't turn on");
+    foreach (var (p, n) in SuggestionsTweak.Values)
+        using (var folder = Turbo.User.OpenSubKey(p))
+            Same((int)folder!.GetValue(n)!, 0, n);
+    var (path5, name5) = SuggestionsTweak.Values[5];
+    using (var folder = Turbo.User.CreateSubKey(path5))
+        folder.SetValue(name5, 1);   // In Windows' settings.
+    Expect(!tweak.IsOn, "one back on still counts as on");
+    Turbo.Load();
+    Tweak.UndoAll();
+    Same((int)key.GetValue(name)!, 1, name);
+    Same((int)key.GetValue(name2)!, 0, name2);
+    Same((int)key.GetValue(name5)!, 1, name5);
+    foreach (var (p, n) in SuggestionsTweak.Values.Where(v => v.Name != name && v.Name != name2 && v.Name != name5))
+        using (var folder = Turbo.User.OpenSubKey(p))
+            Expect(folder?.GetValue(n) is null, n + " stayed");
+    Same(tweak.IsChanged, false, "changed");
+    foreach (var n in new[] { name, name2, name5 })
+        key.DeleteValue(n);
+    await Task.CompletedTask;
+});
+await Check("W13", "Teclas de Aderência: só o atalho muda; quem usa o recurso continua com ele", async () =>
+{
+    Same(StickyKeysTweak.With(510, shortcut: false), 506, "off");
+    Same(StickyKeysTweak.With(506, shortcut: true), 510, "on");
+    Same(StickyKeysTweak.With(511, shortcut: false) & 1, 1, "Sticky Keys itself");
+    await Task.CompletedTask;
+});
+await Check("M1", "liberar memória: um programa parado devolve a dele, continua aberto e não perde nada", async () =>
+{
+    // A program of ours: 200 MB that it wrote and isn't using.
+    var start = new ProcessStartInfo("powershell.exe") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true };
+    foreach (string part in new[] { "-NoProfile", "-Command", "$b = New-Object byte[] 200MB; for ($i = 0; $i -lt $b.Length; $i += 4096) { $b[$i] = 7 }; 'ready'; [void][Console]::In.ReadLine(); $s = 0; for ($i = 0; $i -lt $b.Length; $i += 4096) { $s += $b[$i] }; $s" })
+        start.ArgumentList.Add(part);
+    using var program = Process.Start(start)!;
+    try
+    {
+        Same(await program.StandardOutput.ReadLineAsync(), "ready", "start");
+        program.Refresh();
+        long before = program.WorkingSet64;
+        Expect(before > 200L << 20, "it isn't using it");
+        var entry = new ProcessEntry(program.Id, program.ProcessName, program.StartTime.ToUniversalTime());
+        var memory = new WindowsMemory();
+        Expect(!memory.Trim(entry with { StartedAt = entry.StartedAt!.Value.AddMinutes(-5) }), "touched another program that took the number");
+        Expect(memory.Trim(entry), "refused");
+        program.Refresh();
+        Expect(program.WorkingSet64 < before / 4, $"kept {program.WorkingSet64 >> 20} of {before >> 20} MB");
+        await program.StandardInput.WriteLineAsync();
+        Same(await program.StandardOutput.ReadLineAsync(), (7L * (200 << 20) / 4096).ToString(), "what it kept");
+        Expect(memory.Free() is > 0, "free");
+    }
+    finally { if (!program.HasExited) program.Kill(); }
+});
+await Check("M2", "Vou jogar: só quem dá passagem devolve memória, uma vez, e dá para desligar", async () =>
+{
+    var pc = Pc();
+    var memory = new FakeMemory();
+    (Memory.Pc, Memory.Settling) = (memory, TimeSpan.Zero);
+    try
+    {
+        OpenProgram Open(string name) { var p = pc.Start(name, DateTime.UtcNow.AddHours(-1), window: true); return new(name, p.Path!, 1, 0, new[] { p.Entry }, true); }
+        var programs = new[] { Open("browser"), Open("discord"), Open("editor") };
+        PlayMode.SetRole(programs[2].Path, PlayRole.Leave);
+        var did = await PlayMode.StartAsync(programs);
+        Same(string.Join(",", memory.Trimmed), "browser", "trimmed");
+        Same(did.Freed, 300L << 20, "told");
+        PlayMode.Tick(DateTime.UtcNow);
+        Same(memory.Trimmed.Count, 1, "again and again");
+        PlayMode.Stop();
+        Turbo.Data.PlayMemory = false;
+        Same((await PlayMode.StartAsync(programs)).Freed, 0, "switched off");
+        Same(memory.Trimmed.Count, 1, "switched off");
+        PlayMode.Stop();
+        PlayMode.SetRole(programs[2].Path, PlayRole.StepBack);
+        memory.Gives = 10L << 20;
+        Same(await Memory.GiveBackAsync(Memory.From(programs)), 0, "ten megabytes aren't worth telling");
+        Same(string.Join(",", memory.Trimmed.Skip(1)), "browser,editor", "from the button");
+    }
+    finally { (Memory.Pc, Turbo.Data.PlayMemory) = (null, true); }
+});
+await Check("R1", "créditos: cada projeto aparece com o autor, o link e a licença inteira", async () =>
+{
+    string text = Credits.Licenses();
+    foreach (var credit in Credits.All)
+        Expect(text.Contains($"{credit.Name}, by {credit.Author}") && text.Contains(credit.Link), credit.Name);
+    Expect(text.Contains("The above copyright notice and this permission notice shall be included") && text.Contains("WITHOUT WARRANTY OF ANY KIND"), "license");
+    Same(System.Text.RegularExpressions.Regex.Matches(text, @"^Copyright \(c\)", System.Text.RegularExpressions.RegexOptions.Multiline).Count, Credits.All.Count, "copyrights");
+    await Task.CompletedTask;
+});
 await Check("T4", "arquivo escrito por uma versão mais nova: o que ela inventou não faz perder o resto", async () =>
 {
     var pc = Pc();
@@ -666,7 +764,11 @@ await Check("P4", "nunca mexe no Windows, no antivírus, no Roblox nem em nós",
     foreach (string bad in new[] { @"C:\Windows\System32\notepad.exe", @"C:\Program Files\Windows Defender\x.exe", @"C:\Program Files\Avast Software\Avast\AvastUI.exe", @"D:\Tools\BloxTurbo.exe", @"C:\x\BloxCode.exe", @"C:\x\RobloxPlayerBeta.exe", @"C:\x\explorer.exe", "", null!,
         @"C:\Program Files\WindowsApps\ROBLOXCORPORATION.ROBLOX_2.660.0.0_x64__55nm5eh3cm0pr\Windows10Universal.exe", @"C:\Program Files\WindowsApps\Microsoft.SecHealthUI_1.0_x64__8wekyb3d8bbwe\SecHealthUI.exe", @"C:\Program Files\Diebold\Warsaw\core.exe" })
         Expect(!Programs.IsAllowed(bad), "allowed " + bad);
+    foreach (string maker in new[] { "G DATA", "Emsisoft Anti-Malware", "DrWeb", "K7 Computing", "Quick Heal", "CheckPoint", "Fortinet", "SentinelOne", "CrowdStrike" })
+        Expect(!Programs.IsAllowed($@"C:\Program Files\{maker}\x\tray.exe"), "allowed " + maker);
     Expect(Programs.IsAllowed(@"C:\Program Files\Google\Chrome\Application\chrome.exe"), "refused chrome");
+    // What changes the voice, or records, would stutter if it stepped back.
+    Expect(new[] { "Voicemod", "voicemeeter8x64", "NVIDIA Overlay", "Discord", "obs64" }.All(n => PlayMode.DefaultRole($@"C:\x\{n}.exe") == PlayRole.Leave) && PlayMode.DefaultRole(@"C:\x\chrome.exe") == PlayRole.StepBack, "what people hear");
     await Task.CompletedTask;
 });
 await Check("P6", "tirou da tomada jogando: o plano volta; pôs de novo: acelera; e no fim devolve", async () =>
@@ -755,6 +857,117 @@ await Check("P11", "a escolha de cada programa vale para a versão seguinte dele
     Turbo.Data.Roles[@"C:\u\Chat\app-1.0.1\Chat.exe"] = PlayRole.Leave;   // As version 1.0.0 kept it.
     Turbo.Save(); Turbo.Load();
     Same(PlayMode.RoleOf(@"C:\u\Chat\app-1.0.2\Chat.exe"), PlayRole.Leave, "from the old file");
+    await Task.CompletedTask;
+});
+await Check("P13", "o que o próprio programa mudou enquanto dava passagem não é desfeito", async () =>
+{
+    var pc = Pc();
+    // A browser holds back the tabs nobody sees and hurries the one in front, by itself.
+    var seen = pc.Start("chrome", now, window: true); var hidden = pc.Start("chrome", now); hidden.Tuning = new(ProcessTuning.Idle, 5, 1, 1);
+    await PlayMode.StartAsync(new[] { Open(seen, hidden) });
+    Expect(hidden.Tuning is { Priority: ProcessTuning.Idle, MemoryPriority: 2 } && seen.Tuning.Priority == ProcessTuning.BelowNormal, "start");
+    (seen.Tuning, hidden.Tuning) = (seen.Tuning with { Priority = ProcessTuning.Idle }, new(ProcessTuning.Normal, 2, 1, 0));
+    // Opened meanwhile, held back from birth, and sent to the background by the browser since.
+    var tab = pc.Start("chrome", DateTime.UtcNow); tab.Tuning = new(ProcessTuning.Idle, 2, 1, 1);
+    Turbo.Load();
+    PlayMode.Stop();
+    Same(hidden.Tuning, new ProcessTuning(ProcessTuning.Normal, 5, 1, 0), "the tab in front now");
+    Same(seen.Tuning, new ProcessTuning(ProcessTuning.Idle, 5, 0, 0), "the one that went to the background");
+    Same(tab.Tuning, new ProcessTuning(ProcessTuning.Idle, 5, 1, 1), "the new one");
+});
+await Check("P14", "fechar: quem perguntou se salva e fechou depois também abre de novo no fim", async () =>
+{
+    var pc = Pc();
+    var editor = pc.Start("editor", now, window: true); editor.IgnoresClose = true;
+    var stays = pc.Start("stays", now, window: true); stays.IgnoresClose = true;
+    foreach (var p in new[] { editor, stays }) PlayMode.SetRole(p.Path!, PlayRole.Close);
+    Same((await PlayMode.StartAsync(new[] { Open(editor), Open(stays) })).StillOpen.Count, 2, "still open");
+    Same(Turbo.Data.Playing!.Closed.Count, 0, "closed");
+    pc.Running.Remove(editor);   // The person answered its question.
+    PlayMode.Tick(DateTime.UtcNow);
+    Same(string.Join(",", Turbo.Data.Playing!.Closed), editor.Path, "to open again");
+    PlayMode.Tick(DateTime.UtcNow.AddMinutes(10));
+    pc.Running.Remove(stays);   // Long after: it was the person who closed it.
+    PlayMode.Tick(DateTime.UtcNow.AddMinutes(11));
+    Same(Turbo.Data.Playing!.Closed.Count, 1, "closed by hand");
+    PlayMode.Stop(reopen: false);
+});
+await Check("P15", "disco cheio: sem conseguir anotar, nenhum programa é fechado e o modo não liga", async () =>
+{
+    var pc = Pc();
+    var chat = pc.Start("chat", now, window: true); var notes = pc.Start("notes", now, window: true);
+    PlayMode.SetRole(chat.Path!, PlayRole.Close);
+    using (File.Open(Path.Combine(Paths.StateDir, "Turbo.json"), FileMode.Open, FileAccess.Read, FileShare.Read))
+        Same(Did(await PlayMode.StartAsync(new[] { Open(chat), Open(notes) })), (0, 0, false), "did");
+    Expect(chat.AskedToClose == 0 && notes.Tuning.Priority == ProcessTuning.Normal && pc.Active == FakePc.Balanced, "changed without writing down");
+    Expect(!PlayMode.IsOn && !Turbo.Saved, "it says it is ready");
+    Turbo.Save();
+});
+await Check("P16", "o Windows não respondeu quais janelas há: o Roblox perto do relógio não vira jogo", async () =>
+{
+    var pc = Pc();
+    await PlayMode.StartAsync(Array.Empty<OpenProgram>());
+    var tray = pc.Start("RobloxPlayerBeta", now.AddHours(-1));
+    pc.WindowsUnknown = true;
+    PlayMode.Tick(now);
+    pc.WindowsUnknown = false;
+    Same(tray.Tuning.Priority, ProcessTuning.Normal, "tray");
+    Expect(!PlayMode.Tick(now.AddSeconds(3)) && !PlayMode.Tick(now.AddSeconds(30)) && PlayMode.IsOn, "ended before any game opened");
+    PlayMode.Stop();
+});
+await Check("C10", "arquivo solto que um programa tem aberto fica, mesmo que ele deixe apagar", async () =>
+{
+    Pc();
+    string dump = Put(Path.Combine(local, "CrashDumps", "c10.dmp"), 9, 9), loose = Put(Path.Combine(temp, "c10"), 5, 9), free = Put(Path.Combine(temp, "c10free"), 3, 9);
+    foreach (string key in new[] { "reports", "temp" })
+    {
+        var files = Cleaner.Find(Group(key), now).Where(f => f.Path.Contains("c10")).ToList();
+        using (File.Open(key == "temp" ? loose : dump, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            Same(Cleaner.Delete(Group(key), files), key == "temp" ? new CleanResult(3, 1, 1) : new CleanResult(0, 0, 1), key);
+    }
+    Expect(File.Exists(dump) && File.Exists(loose) && !File.Exists(free), "wrong ones");
+    // A piece of a program that is running: nobody has the file open, and it is in use.
+    string part = Path.Combine(temp, "c10lib", "part.dll"), beside = Put(Path.Combine(temp, "c10lib", "beside"), 5, 9);
+    File.Copy(Path.Combine(Environment.SystemDirectory, "version.dll"), part);
+    File.SetAttributes(part, FileAttributes.Normal); File.SetCreationTimeUtc(part, now.AddDays(-9)); File.SetLastWriteTimeUtc(part, now.AddDays(-9));
+    var lib = System.Runtime.InteropServices.NativeLibrary.Load(part);
+    var both = Cleaner.Find(Group("temp"), now).Where(f => f.Path.Contains("c10lib")).ToList();
+    Same(Cleaner.Delete(Group("temp"), both).Deleted, 0, "running");
+    Expect(File.Exists(beside) && File.Exists(part), "half of a program went");
+    System.Runtime.InteropServices.NativeLibrary.Free(lib);
+    Same(Cleaner.Delete(Group("temp"), both).Deleted, 2, "after it ended");
+    await Task.CompletedTask;
+});
+await Check("C11", "limpar milhares de arquivos não demora: o antivírus não lê cada um de novo", async () =>
+{
+    Pc();
+    var bytes = new byte[20000];
+    for (int i = 0; i < 400; i++) { string f = Put(Path.Combine(temp, "c11", "f" + i), 1, 9); Random.Shared.NextBytes(bytes); File.WriteAllBytes(f, bytes); File.SetLastWriteTimeUtc(f, now.AddDays(-9)); }
+    var files = Cleaner.Find(Group("temp"), now).Where(f => f.Path.Contains("c11")).ToList();
+    var clock = Stopwatch.StartNew();
+    Same(Cleaner.Delete(Group("temp"), files).Deleted, 400, "deleted");
+    Console.WriteLine($"      400 arquivos em {clock.ElapsedMilliseconds} ms");
+    Expect(clock.ElapsedMilliseconds < 4000, $"{clock.ElapsedMilliseconds} ms");
+    await Task.CompletedTask;
+});
+await Check("E2", "espaço: disco que saiu, ou que não deixa ver, diz isso em vez de \"0 arquivos\"", async () =>
+{
+    try { var space = Space.Scan(Path.Combine(sandbox, "pendrive"), null, default); Expect(false, $"{space.Files} files"); }
+    catch (IOException ex) { Expect(ex.Message.Length > 5, "no reason"); }
+    // Taken out in the middle.
+    string root = Path.Combine(sandbox, "stick");
+    for (int i = 0; i < 3; i++) Put(Path.Combine(root, "d" + i, "x"), 10, 0);
+    for (int i = 0; i < 2000; i++) Put(Path.Combine(root, "f" + i), 1, 0);
+    try { Space.Scan(root, new Now(() => Directory.Delete(root, true)), default); Expect(false, "said it was all"); }
+    catch (IOException) { }
+    await Task.CompletedTask;
+});
+await Check("D3", "diagnóstico: só aponta um programa quando ele é mesmo o que pesa", async () =>
+{
+    L.Use(AppLanguage.English);
+    string Advice(double busy, double cpu) => Checkup.Judge(new PcFacts { CpuBusy = busy, Busiest = ("Chat", cpu) }).Single().Advice;
+    Expect(Advice(0.9, 0.6).Contains("Chat"), "the one behind it");
+    Expect(!Advice(0.9, 0.12).Contains("Chat"), "blamed the wrong one: " + Advice(0.9, 0.12));
     await Task.CompletedTask;
 });
 await Check("P5", "arquivo de estado estragado ou pela metade não derruba", async () =>
@@ -907,6 +1120,42 @@ await Check("R3", "de verdade: o que um programa atrasado abre nasce atrasado, e
         child?.Dispose();
     }
 });
+await Check("R4", "de verdade: também volta ao normal outro programa, aberto por um que dava passagem", async () =>
+{
+    using var turn = new Semaphore(1, 1, "BloxTurbo-testes-dummy");
+    turn.WaitOne();
+    using var leave = new Leave(() => turn.Release());
+    Pc();
+    Turbo.Data.PlayPower = false;
+    var real = new WindowsOptimizerSystem();
+    Turbo.Pc = real;
+    string exe = Path.Combine(AppContext.BaseDirectory, $"TurboOther-{Guid.NewGuid().ToString("N")[..8]}.exe");
+    File.Copy(Environment.ProcessPath!, exe);
+    using var self = Process.GetCurrentProcess();
+    var me = new ProcessEntry(self.Id, self.ProcessName, self.StartTime.ToUniversalTime());
+    Environment.SetEnvironmentVariable("TURBO_DUMMY", "1");
+    Process? child = null;
+    try
+    {
+        await PlayMode.StartAsync(new[] { new OpenProgram("me", real.PathOf(me)!, 1, 0, new[] { me }, true) });
+        child = Process.Start(new ProcessStartInfo(exe) { UseShellExecute = false })!;
+        var entry = new ProcessEntry(child.Id, child.ProcessName, child.StartTime.ToUniversalTime());
+        Expect(real.ReadTuning(entry, out _) is { Priority: ProcessTuning.BelowNormal, MemoryPriority: 2 }, "born " + real.ReadTuning(entry, out _));
+        // After the PC restarts another program may have that number: what it started isn't touched.
+        Expect(Programs.StartedBy(new[] { (me.Pid, me.StartedAt!.Value) }).Contains(entry) && Programs.StartedBy(new[] { (me.Pid, me.StartedAt.Value.AddHours(-1)) }).Count == 0, "whose child");
+        Turbo.Load();   // Also after a crash.
+        PlayMode.Stop();
+        Expect(real.ReadTuning(entry, out _) is { Priority: ProcessTuning.Normal, MemoryPriority: 5 }, "after " + real.ReadTuning(entry, out _));
+    }
+    finally
+    {
+        Environment.SetEnvironmentVariable("TURBO_DUMMY", null);
+        PlayMode.Stop();
+        if (child is { HasExited: false }) { child.Kill(); child.WaitForExit(3000); }
+        child?.Dispose();
+        File.Delete(exe);
+    }
+});
 await Check("R1", "neste PC, só olhando: o diagnóstico, os programas e a saúde respondem", async () =>
 {
     Turbo.Pc = new ReadOnlyOptimizerSystem(new WindowsOptimizerSystem());
@@ -917,6 +1166,12 @@ await Check("R1", "neste PC, só olhando: o diagnóstico, os programas e a saúd
     Expect(programs.Count > 0 && programs.All(p => Programs.IsAllowed(p.Path) && p.Memory >= 0 && p.Cpu is >= 0 and <= 1), "programs");
     var facts = await Checkup.LookAsync();
     Expect(facts.MemoryTotal > 1L << 30 && facts.DiskFree > 0 && facts.HardDisk is not null, facts.ToString());
+    clock.Restart();
+    for (int i = 0; i < 20; i++) { Turbo.Pc.Processes(PlayMode.Player); Turbo.Pc.WindowOwners(); }
+    double look = clock.Elapsed.TotalMilliseconds / 20;
+    clock.Restart();
+    int born = Programs.StartedBy(Turbo.Pc.Processes("explorer").Select(p => (p.Pid, p.StartedAt ?? now))).Count;
+    Console.WriteLine($"      cada olhada no jogo {look:0.0} ms; abertos pelo Explorer {born}, em {clock.ElapsedMilliseconds} ms");
     clock.Restart();
     var health = await Health.ReadAsync();
     Expect(health.Disks.Count > 0, "no disk");

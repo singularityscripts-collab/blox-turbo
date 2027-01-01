@@ -6,6 +6,7 @@ namespace BloxCode.UI;
 /// <summary>Downloads a newer version and hands over to it.</summary>
 public partial class UpdateWindow : Window
 {
+    private static UpdateWindow? _open;
     private readonly CancellationTokenSource _skip = new();
 
     private UpdateWindow(UpdateInfo update)
@@ -15,13 +16,22 @@ public partial class UpdateWindow : Window
         ThemeManager.ApplyChrome(this);
         Title = AppInfo.Name;
         Heading.Text = L.F($"Updating {AppInfo.Name} to {update.Version}");
-        Closed += (_, _) => _skip.Cancel();
+        Closed += (_, _) =>
+        {
+            _open = null;
+            _skip.Cancel();
+        };
     }
 
     /// <summary>True when the new version is starting and this one should close.</summary>
     public static async Task<bool> RunAsync(Window? owner, UpdateInfo update, IEnumerable<string> forward)
     {
-        var window = new UpdateWindow(update);
+        if (_open is not null)
+        {
+            _open.Activate();   // Asked for again meanwhile: it is the one that is downloading.
+            return false;
+        }
+        var window = _open = new UpdateWindow(update);
         if (owner is { IsVisible: true })
             (window.Owner, window.WindowStartupLocation) = (owner, WindowStartupLocation.CenterOwner);
         window.Show();
